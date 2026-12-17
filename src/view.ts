@@ -262,6 +262,7 @@ export class AssistantView extends ItemView {
     try {
       const response = await requestChat({
         settings: this.plugin.settings,
+        apiKey: this.plugin.getApiKey(),
         messages: this.messages,
       });
 
