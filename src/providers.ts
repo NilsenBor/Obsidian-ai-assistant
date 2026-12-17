@@ -95,15 +95,20 @@ function openAiContent(message: ChatMessage): unknown {
   ];
 }
 
-async function requestOpenAi({ settings, messages }: ChatRequest): Promise<string> {
+async function requestOpenAi({
+  settings,
+  apiKey,
+  messages,
+}: ChatRequest): Promise<string> {
   const baseUrl = getBaseUrl(settings, "https://api.openai.com/v1");
   const url = baseUrl.endsWith("/chat/completions")
     ? baseUrl
     : `${baseUrl}/chat/completions`;
   const headers: Record<string, string> = {};
+  const key = apiKey.trim();
 
-  if (settings.apiKey.trim()) {
-    headers.Authorization = `Bearer ${settings.apiKey.trim()}`;
+  if (key) {
+    headers.Authorization = `Bearer ${key}`;
   }
 
   const systemPrompt = getSystemPrompt(settings);
@@ -142,10 +147,14 @@ async function requestOpenAi({ settings, messages }: ChatRequest): Promise<strin
   throw new Error("The provider returned an empty response.");
 }
 
-async function requestAnthropic({ settings, messages }: ChatRequest): Promise<string> {
-  const apiKey = settings.apiKey.trim();
+async function requestAnthropic({
+  settings,
+  apiKey,
+  messages,
+}: ChatRequest): Promise<string> {
+  const key = apiKey.trim();
 
-  if (!apiKey) {
+  if (!key) {
     throw new Error("Set an API key in Settings → AI Assistant.");
   }
 
@@ -193,7 +202,7 @@ async function requestAnthropic({ settings, messages }: ChatRequest): Promise<st
   const data = await postJson(
     url,
     {
-      "x-api-key": apiKey,
+      "x-api-key": key,
       "anthropic-version": "2023-06-01",
     },
     body,
@@ -215,10 +224,14 @@ async function requestAnthropic({ settings, messages }: ChatRequest): Promise<st
   throw new Error("The provider returned an empty response.");
 }
 
-async function requestGemini({ settings, messages }: ChatRequest): Promise<string> {
-  const apiKey = settings.apiKey.trim();
+async function requestGemini({
+  settings,
+  apiKey,
+  messages,
+}: ChatRequest): Promise<string> {
+  const key = apiKey.trim();
 
-  if (!apiKey) {
+  if (!key) {
     throw new Error("Set an API key in Settings → AI Assistant.");
   }
 
@@ -264,7 +277,7 @@ async function requestGemini({ settings, messages }: ChatRequest): Promise<strin
   const data = await postJson(
     url,
     {
-      "x-goog-api-key": apiKey,
+      "x-goog-api-key": key,
     },
     body,
   );

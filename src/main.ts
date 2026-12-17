@@ -4,6 +4,10 @@ import { DEFAULT_SETTINGS, type AiAssistantSettings } from "./types";
 import { PromptModal } from "./prompt-modal";
 import { ASSISTANT_VIEW_TYPE, AssistantView } from "./view";
 
+const API_KEY_SECRET_ID = "ai-assistant-api-key";
+
+type StoredSettings = Partial<AiAssistantSettings> & { apiKey?: string };
+
 export default class AiAssistantPlugin extends Plugin {
   settings: AiAssistantSettings = { ...DEFAULT_SETTINGS };
 
@@ -63,6 +67,14 @@ export default class AiAssistantPlugin extends Plugin {
     this.app.workspace.detachLeavesOfType(ASSISTANT_VIEW_TYPE);
   }
 
+  getApiKey(): string {
+    return this.app.secretStorage.getSecret(API_KEY_SECRET_ID) ?? "";
+  }
+
+  setApiKey(value: string): void {
+    this.app.secretStorage.setSecret(API_KEY_SECRET_ID, value.trim());
+  }
+
   private async activateView(): Promise<void> {
     const existing = this.app.workspace.getLeavesOfType(ASSISTANT_VIEW_TYPE);
     let leaf = existing[0];
@@ -83,8 +95,21 @@ export default class AiAssistantPlugin extends Plugin {
   }
 
   async loadSettings(): Promise<void> {
-    const data = (await this.loadData()) as Partial<AiAssistantSettings> | null;
-    this.settings = { ...DEFAULT_SETTINGS, ...(data ?? {}) };
+    const data = (await this.loadData()) as StoredSettings | null;
+    const { apiKey: legacyApiKey, ...rest } = data ?? {};
+    this.settings = { ...DEFAULT_SETTINGS, ...rest };
+
+    if (
+      typeof legacyApiKey === "string" &&
+      legacyApiKey.trim() &&
+      !this.getApiKey()
+    ) {
+      this.setApiKey(legacyApiKey);
+    }
+
+    if (data && "apiKey" in data) {
+      await this.saveSettings();
+    }
   }
 
   async saveSettings(): Promise<void> {

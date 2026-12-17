@@ -42,16 +42,15 @@ export class AiAssistantSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("API key")
       .setDesc(
-        "Stored locally in the plugin data file. Leave empty for local models that do not require a key.",
+        "Stored in Obsidian's encrypted secret storage, not in the plugin data file. Leave empty for local models that do not require a key.",
       )
       .addText((text) => {
         text.inputEl.type = "password";
         text
           .setPlaceholder("sk-...")
-          .setValue(this.plugin.settings.apiKey)
-          .onChange(async (value) => {
-            this.plugin.settings.apiKey = value.trim();
-            await this.plugin.saveSettings();
+          .setValue(this.plugin.getApiKey())
+          .onChange((value) => {
+            this.plugin.setApiKey(value);
           });
       });
 

@@ -28,7 +28,6 @@ export const PROVIDER_DEFAULTS: Record<ProviderType, ProviderDefaults> = {
 
 export interface AiAssistantSettings {
   provider: ProviderType;
-  apiKey: string;
   baseUrl: string;
   model: string;
   systemPrompt: string;
@@ -38,7 +37,6 @@ export interface AiAssistantSettings {
 
 export const DEFAULT_SETTINGS: AiAssistantSettings = {
   provider: "openai",
-  apiKey: "",
   baseUrl: PROVIDER_DEFAULTS.openai.baseUrl,
   model: PROVIDER_DEFAULTS.openai.model,
   systemPrompt:
@@ -56,5 +54,6 @@ export interface ChatMessage {
 
 export interface ChatRequest {
   settings: AiAssistantSettings;
+  apiKey: string;
   messages: ChatMessage[];
 }

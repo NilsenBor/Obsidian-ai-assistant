@@ -251,6 +251,7 @@ export class PromptModal extends Modal {
       const text = this.buildUserText(prompt, images);
       const response = await requestChat({
         settings: this.plugin.settings,
+        apiKey: this.plugin.getApiKey(),
         messages: [
           {
             role: "user",
