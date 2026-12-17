@@ -2,7 +2,7 @@
   "id": "ai-assistant",
   "name": "AI Assistant",
   "version": "0.1.0",
-  "minAppVersion": "1.5.0",
+  "minAppVersion": "1.11.4",
   "description": "Improve selected text or ask about your vault with any AI provider.",
   "author": "NilsenBor",
   "authorUrl": "https://github.com/NilsenBor",
