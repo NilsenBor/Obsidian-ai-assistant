@@ -1,5 +1,5 @@
 import type { App } from "obsidian";
-import type { ChatMessage, ChatSession } from "./types";
+import type { ChatMessage, ChatSession } from "../types";
 
 const HISTORY_VERSION = 1;
 const STORAGE_KEY = "ai-assistant-chat-history";
