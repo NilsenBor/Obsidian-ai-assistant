@@ -134,9 +134,14 @@ export class AssistantView extends ItemView {
     const actions = composer.createDiv({ cls: "ai-assistant-actions" });
 
     const attachButton = actions.createEl("button", {
-      text: "Attach image",
-      attr: { type: "button" },
+      cls: "clickable-icon ai-assistant-icon-button",
+      attr: {
+        type: "button",
+        "aria-label": "Attach image",
+        title: "Attach image",
+      },
     });
+    setIcon(attachButton, "paperclip");
     this.attachButtonEl = attachButton;
     attachButton.addEventListener("click", () => {
       this.fileInputEl?.click();
@@ -164,10 +169,14 @@ export class AssistantView extends ItemView {
     });
 
     const sendButton = actions.createEl("button", {
-      text: "Send",
-      cls: "mod-cta",
-      attr: { type: "button" },
+      cls: "ai-assistant-send-button",
+      attr: {
+        type: "button",
+        "aria-label": "Send",
+        title: "Send",
+      },
     });
+    setIcon(sendButton, "send");
     this.sendButtonEl = sendButton;
     sendButton.addEventListener("click", () => {
       void this.send();
@@ -422,7 +431,16 @@ export class AssistantView extends ItemView {
 
     if (this.sendButtonEl) {
       this.sendButtonEl.disabled = this.busy;
-      this.sendButtonEl.setText(this.busy ? "Thinking…" : "Send");
+      setIcon(this.sendButtonEl, this.busy ? "loader-2" : "send");
+      this.sendButtonEl.classList.toggle("is-loading", this.busy);
+      this.sendButtonEl.setAttribute(
+        "aria-label",
+        this.busy ? "Sending…" : "Send",
+      );
+      this.sendButtonEl.setAttribute(
+        "title",
+        this.busy ? "Sending…" : "Send",
+      );
     }
 
     if (this.attachButtonEl) {

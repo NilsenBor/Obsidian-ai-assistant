@@ -85,6 +85,7 @@ export class AiAssistantSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("System prompt")
       .setDesc("The assistant's role and default behavior.")
+      .setClass("ai-assistant-setting-full")
       .addTextArea((text) => {
         text.inputEl.rows = 5;
         text.inputEl.addClass("ai-assistant-setting-textarea");
@@ -102,6 +103,7 @@ export class AiAssistantSettingTab extends PluginSettingTab {
       .setDesc(
         "Extra constraints appended to the system prompt. For example: return only the edited text and keep the original language.",
       )
+      .setClass("ai-assistant-setting-full")
       .addTextArea((text) => {
         text.inputEl.rows = 4;
         text.inputEl.addClass("ai-assistant-setting-textarea");
