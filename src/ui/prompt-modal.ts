@@ -1,4 +1,6 @@
 import {
+  Component,
+  MarkdownRenderer,
   Modal,
   Notice,
   type App,
@@ -24,6 +26,7 @@ export class PromptModal extends Modal {
   private promptInputEl: HTMLTextAreaElement | null = null;
   private attachmentsEl: HTMLElement | null = null;
   private resultEl: HTMLElement | null = null;
+  private resultComponent: Component | null = null;
   private errorEl: HTMLElement | null = null;
   private sendButtonEl: HTMLButtonElement | null = null;
   private attachButtonEl: HTMLButtonElement | null = null;
@@ -161,6 +164,12 @@ export class PromptModal extends Modal {
     promptInput.focus();
   }
 
+  onClose(): void {
+    this.resultComponent?.unload();
+    this.resultComponent = null;
+    super.onClose();
+  }
+
   private handlePaste(event: ClipboardEvent): void {
     const files = getImageFilesFromDataTransfer(event.clipboardData);
 
@@ -283,6 +292,11 @@ export class PromptModal extends Modal {
   }
 
   private setResult(text: string | null): void {
+    if (this.resultComponent) {
+      this.resultComponent.unload();
+      this.resultComponent = null;
+    }
+
     if (!this.resultEl) {
       return;
     }
@@ -294,7 +308,20 @@ export class PromptModal extends Modal {
       return;
     }
 
-    this.resultEl.createDiv({ cls: "ai-assistant-result-body", text });
+    const resultBody = this.resultEl.createDiv({
+      cls: "ai-assistant-result-body markdown-rendered",
+    });
+    const component = new Component();
+
+    component.load();
+    this.resultComponent = component;
+    void MarkdownRenderer.render(
+      this.app,
+      text,
+      resultBody,
+      this.app.workspace.getActiveFile()?.path ?? "",
+      component,
+    );
 
     const actions = this.resultEl.createDiv({
       cls: "ai-assistant-result-actions",
