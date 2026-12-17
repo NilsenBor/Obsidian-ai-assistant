@@ -1,6 +1,6 @@
 import { Notice, Plugin, type Editor } from "obsidian";
 import { ChatHistoryStore } from "./history";
-import { AiAssistantSettingTab } from "./settings";
+import { AiAssistantSettingTab } from "./settings/settings-tab";
 import { DEFAULT_SETTINGS, type AiAssistantSettings } from "./types";
 import { PromptModal } from "./prompt-modal";
 import { ASSISTANT_VIEW_TYPE, AssistantView } from "./view";

@@ -1,10 +1,10 @@
 import { App, PluginSettingTab, Setting } from "obsidian";
-import type AiAssistantPlugin from "./main";
+import type AiAssistantPlugin from "../main";
 import {
   PROVIDER_DEFAULTS,
   PROVIDER_LABELS,
   type ProviderType,
-} from "./types";
+} from "../types";
 
 export class AiAssistantSettingTab extends PluginSettingTab {
   plugin: AiAssistantPlugin;
