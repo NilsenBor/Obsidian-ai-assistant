@@ -2,8 +2,8 @@ import { Notice, Plugin, type Editor } from "obsidian";
 import { ChatHistoryStore } from "./history/chat-history-store";
 import { AiAssistantSettingTab } from "./settings/settings-tab";
 import { DEFAULT_SETTINGS, type AiAssistantSettings } from "./types";
-import { PromptModal } from "./prompt-modal";
-import { ASSISTANT_VIEW_TYPE, AssistantView } from "./view";
+import { PromptModal } from "./ui/prompt-modal";
+import { ASSISTANT_VIEW_TYPE, AssistantView } from "./ui/assistant-view";
 
 const API_KEY_SECRET_ID = "ai-assistant-api-key";
 

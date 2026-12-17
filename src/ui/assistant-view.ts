@@ -1,12 +1,12 @@
 import { ItemView, Notice, setIcon, type WorkspaceLeaf } from "obsidian";
-import type AiAssistantPlugin from "./main";
+import type AiAssistantPlugin from "../main";
 import {
   fileToDataUrl,
   getImageFilesFromDataTransfer,
   renderImagePreviews,
-} from "./utils/images";
-import { requestChat } from "./providers";
-import type { ChatMessage } from "./types";
+} from "../utils/images";
+import { requestChat } from "../providers";
+import type { ChatMessage } from "../types";
 
 export const ASSISTANT_VIEW_TYPE = "ai-assistant-view";
 

@@ -5,13 +5,13 @@ import {
   type Editor,
   type EditorPosition,
 } from "obsidian";
-import type AiAssistantPlugin from "./main";
+import type AiAssistantPlugin from "../main";
 import {
   fileToDataUrl,
   getImageFilesFromDataTransfer,
   renderImagePreviews,
-} from "./utils/images";
-import { requestChat } from "./providers";
+} from "../utils/images";
+import { requestChat } from "../providers";
 
 export class PromptModal extends Modal {
   private plugin: AiAssistantPlugin;
