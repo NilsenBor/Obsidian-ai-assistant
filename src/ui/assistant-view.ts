@@ -1,4 +1,11 @@
-import { ItemView, Notice, setIcon, type WorkspaceLeaf } from "obsidian";
+import {
+  Component,
+  ItemView,
+  MarkdownRenderer,
+  Notice,
+  setIcon,
+  type WorkspaceLeaf,
+} from "obsidian";
 import type AiAssistantPlugin from "../main";
 import {
   fileToDataUrl,
@@ -12,6 +19,7 @@ export const ASSISTANT_VIEW_TYPE = "ai-assistant-view";
 
 export class AssistantView extends ItemView {
   private plugin: AiAssistantPlugin;
+  private markdownComponents: Component[] = [];
   private pendingImages: string[] = [];
   private busy = false;
   private errorMessage: string | null = null;
@@ -205,6 +213,19 @@ export class AssistantView extends ItemView {
     this.renderAttachments();
   }
 
+  async onClose(): Promise<void> {
+    this.unloadMarkdownComponents();
+    await super.onClose();
+  }
+
+  private unloadMarkdownComponents(): void {
+    for (const component of this.markdownComponents) {
+      component.unload();
+    }
+
+    this.markdownComponents = [];
+  }
+
   private startNewChat(): void {
     if (this.busy) {
       return;
@@ -309,6 +330,7 @@ export class AssistantView extends ItemView {
       return;
     }
 
+    this.unloadMarkdownComponents();
     this.messagesEl.empty();
 
     const session = this.plugin.history.getActiveSession();
@@ -330,10 +352,27 @@ export class AssistantView extends ItemView {
       }
 
       if (message.text) {
-        bubble.createDiv({
-          cls: "ai-assistant-message-text",
-          text: message.text,
-        });
+        if (message.role === "assistant") {
+          const container = bubble.createDiv({
+            cls: "ai-assistant-message-text markdown-rendered",
+          });
+          const component = new Component();
+
+          component.load();
+          this.markdownComponents.push(component);
+          void MarkdownRenderer.render(
+            this.app,
+            message.text,
+            container,
+            this.app.workspace.getActiveFile()?.path ?? "",
+            component,
+          );
+        } else {
+          bubble.createDiv({
+            cls: "ai-assistant-message-text",
+            text: message.text,
+          });
+        }
       }
     }
 
