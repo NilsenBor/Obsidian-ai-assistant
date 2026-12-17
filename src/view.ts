@@ -4,7 +4,7 @@ import {
   fileToDataUrl,
   getImageFilesFromDataTransfer,
   renderImagePreviews,
-} from "./images";
+} from "./utils/images";
 import { requestChat } from "./providers";
 import type { ChatMessage } from "./types";
 

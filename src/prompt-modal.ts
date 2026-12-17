@@ -10,7 +10,7 @@ import {
   fileToDataUrl,
   getImageFilesFromDataTransfer,
   renderImagePreviews,
-} from "./images";
+} from "./utils/images";
 import { requestChat } from "./providers";
 
 export class PromptModal extends Modal {
