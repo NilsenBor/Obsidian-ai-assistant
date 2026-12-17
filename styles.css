@@ -3,6 +3,26 @@
   min-height: 90px;
 }
 
+.setting-item.ai-assistant-setting-full {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.setting-item.ai-assistant-setting-full .setting-item-info {
+  margin-right: 0;
+  margin-bottom: 8px;
+}
+
+.setting-item.ai-assistant-setting-full .setting-item-control {
+  width: 100%;
+  justify-content: stretch;
+}
+
+.setting-item.ai-assistant-setting-full .setting-item-control .ai-assistant-setting-textarea {
+  width: 100%;
+  min-height: 110px;
+}
+
 .ai-assistant-panel {
   display: flex;
   flex-direction: column;
@@ -116,6 +136,39 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.ai-assistant-send-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+  box-shadow: none;
+}
+
+.ai-assistant-send-button:hover:not(:disabled) {
+  background: var(--interactive-accent-hover);
+}
+
+.ai-assistant-send-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ai-assistant-send-button.is-loading svg {
+  animation: ai-assistant-spin 1s linear infinite;
+}
+
+@keyframes ai-assistant-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .ai-assistant-attachments {
