@@ -1,9 +1,20 @@
 import type { AiAssistantSettings } from "./settings";
 
+export interface FileChange {
+  path: string;
+  diff: string;
+  additions: number;
+  deletions: number;
+  status: "pending" | "accepted" | "rejected";
+  before?: string;
+  after?: string;
+}
+
 export interface ChatMessage {
   role: "user" | "assistant";
   text: string;
   images?: string[];
+  changes?: FileChange[];
 }
 
 export interface ChatSession {
@@ -14,8 +25,37 @@ export interface ChatSession {
   messages: ChatMessage[];
 }
 
+export interface ToolCall {
+  id: string;
+  name: string;
+  arguments: string;
+}
+
+export interface ToolDefinition {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}
+
+export type ProviderMessage =
+  | { role: "user"; text: string; images?: string[] }
+  | { role: "assistant"; text: string; toolCalls?: ToolCall[] }
+  | {
+      role: "tool";
+      toolCallId: string;
+      name: string;
+      content: string;
+    };
+
 export interface ChatRequest {
   settings: AiAssistantSettings;
   apiKey: string;
-  messages: ChatMessage[];
+  messages: ProviderMessage[];
+  tools?: ToolDefinition[];
+  activeFilePath?: string;
+}
+
+export interface ChatResponse {
+  text: string;
+  toolCalls: ToolCall[];
 }

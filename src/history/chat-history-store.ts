@@ -1,5 +1,5 @@
 import type { App } from "obsidian";
-import type { ChatMessage, ChatSession } from "../types";
+import type { ChatMessage, ChatSession, FileChange } from "../types";
 
 const HISTORY_VERSION = 1;
 const STORAGE_KEY = "ai-assistant-chat-history";
@@ -10,6 +10,28 @@ interface StoredHistory {
   version: number;
   activeId: string | null;
   sessions: ChatSession[];
+}
+
+function isFileChange(value: unknown): value is FileChange {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+
+  const change = value as Partial<FileChange>;
+
+  return (
+    typeof change.path === "string" &&
+    typeof change.diff === "string" &&
+    typeof change.additions === "number" &&
+    Number.isFinite(change.additions) &&
+    typeof change.deletions === "number" &&
+    Number.isFinite(change.deletions) &&
+    (change.status === "pending" ||
+      change.status === "accepted" ||
+      change.status === "rejected") &&
+    (change.before === undefined || typeof change.before === "string") &&
+    (change.after === undefined || typeof change.after === "string")
+  );
 }
 
 function isChatMessage(value: unknown): value is ChatMessage {
@@ -24,7 +46,10 @@ function isChatMessage(value: unknown): value is ChatMessage {
     typeof message.text === "string" &&
     (message.images === undefined ||
       (Array.isArray(message.images) &&
-        message.images.every((image) => typeof image === "string")))
+        message.images.every((image) => typeof image === "string"))) &&
+    (message.changes === undefined ||
+      (Array.isArray(message.changes) &&
+        message.changes.every(isFileChange)))
   );
 }
 
@@ -196,6 +221,10 @@ export class ChatHistoryStore {
     this.saveNow();
   }
 
+  markDirty(): void {
+    this.scheduleSave();
+  }
+
   private scheduleSave(): void {
     if (this.saveTimer !== null) {
       clearTimeout(this.saveTimer);
@@ -245,11 +274,15 @@ export class ChatHistoryStore {
       activeId: history.activeId,
       sessions: history.sessions.map((session) => ({
         ...session,
-        messages: session.messages.map((message) =>
-          message.images?.length
-            ? { role: message.role, text: message.text }
-            : message,
-        ),
+        messages: session.messages.map((message) => {
+          if (!message.images?.length) {
+            return message;
+          }
+
+          const copy = { ...message };
+          delete copy.images;
+          return copy;
+        }),
       })),
     });
   }

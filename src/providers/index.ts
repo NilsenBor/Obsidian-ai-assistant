@@ -1,10 +1,12 @@
-import type { ChatRequest } from "../types";
+import type { ChatRequest, ChatResponse } from "../types";
 import { requestAnthropic } from "./anthropic";
 import { requestGemini } from "./gemini";
 import { requestOpenAi } from "./openai";
 import { getProviderProfile } from "./shared";
 
-export async function requestChat(request: ChatRequest): Promise<string> {
+export async function requestChat(
+  request: ChatRequest,
+): Promise<ChatResponse> {
   const { settings } = request;
 
   if (!getProviderProfile(settings).model.trim()) {
@@ -23,4 +25,16 @@ export async function requestChat(request: ChatRequest): Promise<string> {
       throw new Error(`Unsupported provider: ${unsupported}`);
     }
   }
+}
+
+export async function requestText(request: ChatRequest): Promise<string> {
+  const response = await requestChat(request);
+
+  if (response.toolCalls.length) {
+    throw new Error(
+      "The provider requested a tool, but tools are not available.",
+    );
+  }
+
+  return response.text;
 }

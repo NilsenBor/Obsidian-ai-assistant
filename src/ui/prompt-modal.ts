@@ -13,7 +13,7 @@ import {
   getImageFilesFromDataTransfer,
   renderImagePreviews,
 } from "../utils/images";
-import { requestChat } from "../providers";
+import { requestText } from "../providers";
 
 export class PromptModal extends Modal {
   private plugin: AiAssistantPlugin;
@@ -258,7 +258,7 @@ export class PromptModal extends Modal {
 
     try {
       const text = this.buildUserText(prompt, images);
-      const response = await requestChat({
+      const response = await requestText({
         settings: this.plugin.settings,
         apiKey: this.plugin.getApiKey(),
         messages: [

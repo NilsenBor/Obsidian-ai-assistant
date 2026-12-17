@@ -4,16 +4,17 @@ import {
   MarkdownRenderer,
   Notice,
   setIcon,
+  TFile,
   type WorkspaceLeaf,
 } from "obsidian";
 import type AiAssistantPlugin from "../main";
+import { runFileAgentTurn } from "../agent/file-agent";
 import {
   fileToDataUrl,
   getImageFilesFromDataTransfer,
   renderImagePreviews,
 } from "../utils/images";
-import { requestChat } from "../providers";
-import type { ChatMessage } from "../types";
+import type { ChatMessage, FileChange } from "../types";
 
 export const ASSISTANT_VIEW_TYPE = "ai-assistant-view";
 
@@ -374,6 +375,10 @@ export class AssistantView extends ItemView {
           });
         }
       }
+
+      if (message.changes?.length) {
+        this.renderChanges(bubble, message);
+      }
     }
 
     if (!messages.length && !this.busy && !this.errorMessage) {
@@ -443,15 +448,18 @@ export class AssistantView extends ItemView {
     this.renderAttachments();
 
     try {
-      const response = await requestChat({
+      const result = await runFileAgentTurn({
+        app: this.app,
         settings: this.plugin.settings,
         apiKey: this.plugin.getApiKey(),
         messages: session.messages,
+        activeFilePath: this.app.workspace.getActiveFile()?.path,
       });
 
       this.plugin.history.appendMessage(session.id, {
         role: "assistant",
-        text: response,
+        text: result.text,
+        changes: result.changes.length ? result.changes : undefined,
       });
     } catch (error) {
       this.errorMessage = error instanceof Error ? error.message : String(error);
@@ -461,6 +469,169 @@ export class AssistantView extends ItemView {
       this.renderChatSelect();
       this.renderMessages();
     }
+  }
+
+  private renderChanges(bubble: HTMLElement, message: ChatMessage): void {
+    if (!message.changes?.length) {
+      return;
+    }
+
+    const container = bubble.createDiv({ cls: "ai-assistant-changes" });
+    container.createDiv({
+      cls: "ai-assistant-changes-title",
+      text: "Changed files",
+    });
+
+    for (const change of message.changes) {
+      const details = container.createEl("details", {
+        cls: "ai-assistant-change",
+      });
+
+      if (change.status === "pending") {
+        details.open = true;
+      }
+
+      const summary = details.createEl("summary", {
+        cls: "ai-assistant-change-summary",
+      });
+
+      summary.createSpan({
+        cls: "ai-assistant-change-path",
+        text: change.path,
+      });
+
+      const stats = summary.createSpan({
+        cls: "ai-assistant-change-stats",
+      });
+
+      stats.createSpan({
+        cls: "ai-assistant-change-stat added",
+        text: `+${change.additions}`,
+      });
+      stats.createSpan({
+        cls: "ai-assistant-change-stat removed",
+        text: `-${change.deletions}`,
+      });
+
+      if (change.status !== "pending") {
+        summary.createSpan({
+          cls: `ai-assistant-change-status ${change.status}`,
+          text: change.status === "accepted" ? "Accepted" : "Rejected",
+        });
+      }
+
+      const body = details.createDiv({ cls: "ai-assistant-change-body" });
+      this.renderDiff(body, change.diff);
+
+      if (
+        change.status === "pending" &&
+        change.before !== undefined &&
+        change.after !== undefined
+      ) {
+        const actions = details.createDiv({
+          cls: "ai-assistant-change-actions",
+        });
+        const accept = actions.createEl("button", {
+          text: "Accept",
+          cls: "mod-cta",
+          attr: { type: "button" },
+        });
+        accept.addEventListener("click", () => {
+          void this.acceptChange(change);
+        });
+
+        const reject = actions.createEl("button", {
+          text: "Reject",
+          attr: { type: "button" },
+        });
+        reject.addEventListener("click", () => {
+          this.rejectChange(change);
+        });
+      }
+    }
+  }
+
+  private renderDiff(container: HTMLElement, diff: string): void {
+    let inHunk = false;
+
+    for (const line of diff.split("\n")) {
+      if (!inHunk) {
+        if (!line.startsWith("@@")) {
+          continue;
+        }
+
+        inHunk = true;
+      }
+
+      let cls = "context";
+
+      if (line.startsWith("@@")) {
+        cls = "hunk";
+      } else if (line.startsWith("+")) {
+        cls = "added";
+      } else if (line.startsWith("-")) {
+        cls = "removed";
+      }
+
+      container.createDiv({
+        cls: `ai-assistant-diff-line ${cls}`,
+        text: line || " ",
+      });
+    }
+  }
+
+  private async acceptChange(change: FileChange): Promise<void> {
+    if (
+      change.status !== "pending" ||
+      change.before === undefined ||
+      change.after === undefined
+    ) {
+      return;
+    }
+
+    const before = change.before;
+    const after = change.after;
+    const file = this.app.vault.getAbstractFileByPath(change.path);
+
+    if (!(file instanceof TFile)) {
+      new Notice(`File not found: ${change.path}`);
+      return;
+    }
+
+    try {
+      const current = await this.app.vault.read(file);
+
+      if (current !== before) {
+        new Notice(`The file changed since this proposal: ${change.path}`);
+        return;
+      }
+
+      await this.app.vault.modify(file, after);
+    } catch (error) {
+      new Notice(
+        error instanceof Error ? error.message : "Could not update the file.",
+      );
+      return;
+    }
+
+    change.status = "accepted";
+    delete change.before;
+    delete change.after;
+    this.plugin.history.markDirty();
+    new Notice(`Updated ${change.path}`);
+    this.renderMessages();
+  }
+
+  private rejectChange(change: FileChange): void {
+    if (change.status !== "pending") {
+      return;
+    }
+
+    change.status = "rejected";
+    delete change.before;
+    delete change.after;
+    this.plugin.history.markDirty();
+    this.renderMessages();
   }
 
   private updateBusyState(): void {

@@ -1,12 +1,20 @@
-import type { ChatMessage, ChatRequest } from "../types";
+import type {
+  ChatRequest,
+  ChatResponse,
+  ProviderMessage,
+  ToolCall,
+} from "../types";
 import {
+  generateToolCallId,
   getBaseUrl,
   getProviderProfile,
   getSystemPrompt,
   postJson,
 } from "./shared";
 
-function openAiContent(message: ChatMessage): unknown {
+function openAiUserContent(
+  message: Extract<ProviderMessage, { role: "user" }>,
+): unknown {
   if (!message.images?.length) {
     return message.text;
   }
@@ -20,11 +28,52 @@ function openAiContent(message: ChatMessage): unknown {
   ];
 }
 
+function toOpenAiMessages(messages: ProviderMessage[]): unknown[] {
+  return messages.map((message) => {
+    if (message.role === "user") {
+      return {
+        role: "user",
+        content: openAiUserContent(message),
+      };
+    }
+
+    if (message.role === "assistant") {
+      if (message.toolCalls?.length) {
+        return {
+          role: "assistant",
+          content: message.text,
+          tool_calls: message.toolCalls.map((call) => ({
+            id: call.id,
+            type: "function",
+            function: {
+              name: call.name,
+              arguments: call.arguments,
+            },
+          })),
+        };
+      }
+
+      return {
+        role: "assistant",
+        content: message.text,
+      };
+    }
+
+    return {
+      role: "tool",
+      tool_call_id: message.toolCallId,
+      content: message.content,
+    };
+  });
+}
+
 export async function requestOpenAi({
   settings,
   apiKey,
   messages,
-}: ChatRequest): Promise<string> {
+  tools,
+  activeFilePath,
+}: ChatRequest): Promise<ChatResponse> {
   const baseUrl = getBaseUrl(settings, "https://api.openai.com/v1");
   const url = baseUrl.endsWith("/chat/completions")
     ? baseUrl
@@ -36,38 +85,67 @@ export async function requestOpenAi({
     headers.Authorization = `Bearer ${key}`;
   }
 
-  const systemPrompt = getSystemPrompt(settings);
+  const systemPrompt = getSystemPrompt(
+    settings,
+    Boolean(tools?.length),
+    activeFilePath,
+  );
   const apiMessages = [
-    ...(systemPrompt
-      ? [{ role: "system", content: systemPrompt }]
-      : []),
-    ...messages.map((message) => ({
-      role: message.role,
-      content: openAiContent(message),
-    })),
+    ...(systemPrompt ? [{ role: "system", content: systemPrompt }] : []),
+    ...toOpenAiMessages(messages),
   ];
-
-  const data = await postJson(url, headers, {
+  const body: Record<string, unknown> = {
     model: getProviderProfile(settings).model.trim(),
     messages: apiMessages,
-  });
-  const content = data?.choices?.[0]?.message?.content;
+  };
 
-  if (typeof content === "string") {
-    return content.trim();
+  if (tools?.length) {
+    body.tools = tools.map((tool) => ({
+      type: "function",
+      function: {
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.parameters,
+      },
+    }));
   }
 
-  if (Array.isArray(content)) {
-    const text = content
-      .filter((part: any) => part?.type === "text" && typeof part.text === "string")
+  const data = await postJson(url, headers, body);
+  const message = data?.choices?.[0]?.message;
+  const content = message?.content;
+  let text = "";
+
+  if (typeof content === "string") {
+    text = content.trim();
+  } else if (Array.isArray(content)) {
+    text = content
+      .filter(
+        (part: any) =>
+          part?.type === "text" && typeof part.text === "string",
+      )
       .map((part: any) => part.text)
       .join("\n")
       .trim();
-
-    if (text) {
-      return text;
-    }
   }
 
-  throw new Error("The provider returned an empty response.");
+  const rawToolCalls = Array.isArray(message?.tool_calls)
+    ? message.tool_calls
+    : [];
+  const toolCalls: ToolCall[] = rawToolCalls
+    .map((call: any) => ({
+      id: typeof call?.id === "string" ? call.id : generateToolCallId(),
+      name:
+        typeof call?.function?.name === "string" ? call.function.name : "",
+      arguments:
+        typeof call?.function?.arguments === "string"
+          ? call.function.arguments
+          : JSON.stringify(call?.function?.arguments ?? {}),
+    }))
+    .filter((call: ToolCall) => Boolean(call.name));
+
+  if (!text && !toolCalls.length) {
+    throw new Error("The provider returned an empty response.");
+  }
+
+  return { text, toolCalls };
 }
