@@ -84,10 +84,6 @@ export class PromptModal extends Modal {
       }
     });
 
-    promptInput.addEventListener("paste", (event) => {
-      this.handlePaste(event);
-    });
-
     const controls = this.contentEl.createDiv({
       cls: "ai-assistant-modal-controls",
     });
