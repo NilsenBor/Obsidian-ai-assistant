@@ -12,6 +12,29 @@
   box-sizing: border-box;
 }
 
+.ai-assistant-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.ai-assistant-chat-select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ai-assistant-icon-button {
+  flex: 0 0 auto;
+}
+
+.ai-assistant-empty {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  padding: 8px 2px;
+}
+
 .ai-assistant-messages {
   flex: 1 1 auto;
   min-height: 80px;

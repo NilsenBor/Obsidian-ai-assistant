@@ -1,4 +1,4 @@
-import { ItemView, Notice, type WorkspaceLeaf } from "obsidian";
+import { ItemView, Notice, setIcon, type WorkspaceLeaf } from "obsidian";
 import type AiAssistantPlugin from "./main";
 import {
   fileToDataUrl,
@@ -12,10 +12,12 @@ export const ASSISTANT_VIEW_TYPE = "ai-assistant-view";
 
 export class AssistantView extends ItemView {
   private plugin: AiAssistantPlugin;
-  private messages: ChatMessage[] = [];
   private pendingImages: string[] = [];
   private busy = false;
   private errorMessage: string | null = null;
+  private chatSelectEl: HTMLSelectElement | null = null;
+  private newChatButtonEl: HTMLButtonElement | null = null;
+  private deleteButtonEl: HTMLButtonElement | null = null;
   private messagesEl: HTMLElement | null = null;
   private attachmentsEl: HTMLElement | null = null;
   private inputEl: HTMLTextAreaElement | null = null;
@@ -44,6 +46,54 @@ export class AssistantView extends ItemView {
     const root = this.contentEl;
     root.empty();
     root.addClass("ai-assistant-panel");
+
+    const header = root.createDiv({ cls: "ai-assistant-header" });
+    const chatSelect = header.createEl("select", {
+      cls: "dropdown ai-assistant-chat-select",
+      attr: { "aria-label": "Chat history", title: "Chat history" },
+    });
+    this.chatSelectEl = chatSelect;
+    chatSelect.addEventListener("change", () => {
+      this.plugin.history.setActive(chatSelect.value || null);
+      this.errorMessage = null;
+      this.pendingImages = [];
+
+      if (this.inputEl) {
+        this.inputEl.value = "";
+      }
+
+      this.renderChatSelect();
+      this.renderMessages();
+      this.renderAttachments();
+    });
+
+    const newChatButton = header.createEl("button", {
+      cls: "clickable-icon ai-assistant-icon-button",
+      attr: {
+        type: "button",
+        "aria-label": "New chat",
+        title: "New chat",
+      },
+    });
+    setIcon(newChatButton, "plus");
+    this.newChatButtonEl = newChatButton;
+    newChatButton.addEventListener("click", () => {
+      this.startNewChat();
+    });
+
+    const deleteButton = header.createEl("button", {
+      cls: "clickable-icon ai-assistant-icon-button",
+      attr: {
+        type: "button",
+        "aria-label": "Delete chat",
+        title: "Delete chat",
+      },
+    });
+    setIcon(deleteButton, "trash-2");
+    this.deleteButtonEl = deleteButton;
+    deleteButton.addEventListener("click", () => {
+      this.deleteCurrentChat();
+    });
 
     const messages = root.createDiv({ cls: "ai-assistant-messages" });
     this.messagesEl = messages;
@@ -141,8 +191,74 @@ export class AssistantView extends ItemView {
     });
 
     this.updateBusyState();
+    this.renderChatSelect();
     this.renderMessages();
     this.renderAttachments();
+  }
+
+  private startNewChat(): void {
+    if (this.busy) {
+      return;
+    }
+
+    this.plugin.history.setActive(null);
+    this.errorMessage = null;
+    this.pendingImages = [];
+
+    if (this.inputEl) {
+      this.inputEl.value = "";
+    }
+
+    this.renderChatSelect();
+    this.renderMessages();
+    this.renderAttachments();
+  }
+
+  private deleteCurrentChat(): void {
+    if (this.busy) {
+      return;
+    }
+
+    const session = this.plugin.history.getActiveSession();
+
+    if (!session) {
+      return;
+    }
+
+    if (!window.confirm(`Delete "${session.title}"?`)) {
+      return;
+    }
+
+    this.plugin.history.deleteSession(session.id);
+    this.errorMessage = null;
+    this.pendingImages = [];
+
+    if (this.inputEl) {
+      this.inputEl.value = "";
+    }
+
+    this.renderChatSelect();
+    this.renderMessages();
+    this.renderAttachments();
+  }
+
+  private renderChatSelect(): void {
+    if (!this.chatSelectEl) {
+      return;
+    }
+
+    const select = this.chatSelectEl;
+    const activeId = this.plugin.history.getActiveId();
+
+    select.empty();
+    select.createEl("option", { text: "New chat", value: "" });
+
+    for (const session of this.plugin.history.getSessions()) {
+      select.createEl("option", { text: session.title, value: session.id });
+    }
+
+    select.value = activeId ?? "";
+    this.updateBusyState();
   }
 
   private async addImageFiles(files: File[]): Promise<void> {
@@ -186,7 +302,10 @@ export class AssistantView extends ItemView {
 
     this.messagesEl.empty();
 
-    for (const message of this.messages) {
+    const session = this.plugin.history.getActiveSession();
+    const messages = session?.messages ?? [];
+
+    for (const message of messages) {
       const bubble = this.messagesEl.createDiv({
         cls: `ai-assistant-message ${message.role}`,
       });
@@ -207,6 +326,13 @@ export class AssistantView extends ItemView {
           text: message.text,
         });
       }
+    }
+
+    if (!messages.length && !this.busy && !this.errorMessage) {
+      this.messagesEl.createDiv({
+        cls: "ai-assistant-empty",
+        text: "Start a conversation. Chats are saved locally on this device.",
+      });
     }
 
     if (this.busy) {
@@ -244,11 +370,19 @@ export class AssistantView extends ItemView {
       return;
     }
 
-    this.messages.push({
+    let session = this.plugin.history.getActiveSession();
+
+    if (!session) {
+      session = this.plugin.history.createSession();
+    }
+
+    const userMessage: ChatMessage = {
       role: "user",
       text,
       images: images.length ? images : undefined,
-    });
+    };
+
+    this.plugin.history.appendMessage(session.id, userMessage);
 
     this.inputEl.value = "";
     this.pendingImages = [];
@@ -256,6 +390,7 @@ export class AssistantView extends ItemView {
     this.busy = true;
 
     this.updateBusyState();
+    this.renderChatSelect();
     this.renderMessages();
     this.renderAttachments();
 
@@ -263,20 +398,28 @@ export class AssistantView extends ItemView {
       const response = await requestChat({
         settings: this.plugin.settings,
         apiKey: this.plugin.getApiKey(),
-        messages: this.messages,
+        messages: session.messages,
       });
 
-      this.messages.push({ role: "assistant", text: response });
+      this.plugin.history.appendMessage(session.id, {
+        role: "assistant",
+        text: response,
+      });
     } catch (error) {
       this.errorMessage = error instanceof Error ? error.message : String(error);
     } finally {
       this.busy = false;
       this.updateBusyState();
+      this.renderChatSelect();
       this.renderMessages();
     }
   }
 
   private updateBusyState(): void {
+    if (this.chatSelectEl) {
+      this.chatSelectEl.disabled = this.busy;
+    }
+
     if (this.sendButtonEl) {
       this.sendButtonEl.disabled = this.busy;
       this.sendButtonEl.setText(this.busy ? "Thinking…" : "Send");
@@ -285,6 +428,15 @@ export class AssistantView extends ItemView {
     if (this.attachButtonEl) {
       this.attachButtonEl.disabled =
         this.busy || !this.plugin.settings.supportsImages;
+    }
+
+    if (this.newChatButtonEl) {
+      this.newChatButtonEl.disabled = this.busy;
+    }
+
+    if (this.deleteButtonEl) {
+      this.deleteButtonEl.disabled =
+        this.busy || !this.plugin.history.getActiveSession();
     }
   }
 }

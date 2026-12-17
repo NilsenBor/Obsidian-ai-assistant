@@ -1,4 +1,5 @@
 import { Notice, Plugin, type Editor } from "obsidian";
+import { ChatHistoryStore } from "./history";
 import { AiAssistantSettingTab } from "./settings";
 import { DEFAULT_SETTINGS, type AiAssistantSettings } from "./types";
 import { PromptModal } from "./prompt-modal";
@@ -10,6 +11,9 @@ type StoredSettings = Partial<AiAssistantSettings> & { apiKey?: string };
 
 export default class AiAssistantPlugin extends Plugin {
   settings: AiAssistantSettings = { ...DEFAULT_SETTINGS };
+  history: ChatHistoryStore = new ChatHistoryStore(this.app, (message) => {
+    new Notice(message);
+  });
 
   async onload(): Promise<void> {
     await this.loadSettings();
@@ -64,6 +68,7 @@ export default class AiAssistantPlugin extends Plugin {
   }
 
   onunload(): void {
+    this.history.flush();
     this.app.workspace.detachLeavesOfType(ASSISTANT_VIEW_TYPE);
   }
 
