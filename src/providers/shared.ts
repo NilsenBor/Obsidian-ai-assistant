@@ -1,5 +1,5 @@
 import { requestUrl } from "obsidian";
-import type { AiAssistantSettings } from "../types";
+import type { AiAssistantSettings, ProviderProfile } from "../types";
 
 export function getSystemPrompt(settings: AiAssistantSettings): string {
   const parts = [settings.systemPrompt.trim()];
@@ -16,11 +16,17 @@ function trimTrailingSlash(value: string): string {
   return value.replace(/\/+$/, "");
 }
 
+export function getProviderProfile(
+  settings: AiAssistantSettings,
+): ProviderProfile {
+  return settings.providers[settings.provider];
+}
+
 export function getBaseUrl(
   settings: AiAssistantSettings,
   fallback: string,
 ): string {
-  const baseUrl = settings.baseUrl.trim() || fallback;
+  const baseUrl = getProviderProfile(settings).baseUrl.trim() || fallback;
   return trimTrailingSlash(baseUrl);
 }
 

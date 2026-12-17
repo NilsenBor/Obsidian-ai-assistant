@@ -1,6 +1,7 @@
 import type { ChatRequest } from "../types";
 import {
   getBaseUrl,
+  getProviderProfile,
   getSystemPrompt,
   parseDataUrl,
   postJson,
@@ -49,7 +50,7 @@ export async function requestAnthropic({
   }));
   const systemPrompt = getSystemPrompt(settings);
   const body: Record<string, unknown> = {
-    model: settings.model.trim(),
+    model: getProviderProfile(settings).model.trim(),
     max_tokens: 4096,
     messages: apiMessages,
   };

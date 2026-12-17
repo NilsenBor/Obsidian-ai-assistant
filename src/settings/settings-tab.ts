@@ -1,8 +1,14 @@
-import { App, PluginSettingTab, Setting } from "obsidian";
+import {
+  App,
+  PluginSettingTab,
+  Setting,
+  type DropdownComponent,
+} from "obsidian";
 import type AiAssistantPlugin from "../main";
 import {
-  PROVIDER_DEFAULTS,
   PROVIDER_LABELS,
+  PROVIDER_TYPES,
+  type ProviderProfile,
   type ProviderType,
 } from "../types";
 
@@ -18,7 +24,11 @@ export class AiAssistantSettingTab extends PluginSettingTab {
     const { containerEl } = this;
     containerEl.empty();
 
-    new Setting(containerEl).setName("Connection").setHeading();
+    const profile =
+      this.plugin.settings.providers[this.plugin.settings.provider];
+    let modelDropdown: DropdownComponent | null = null;
+
+    new Setting(containerEl).setName("Provider").setHeading();
 
     new Setting(containerEl)
       .setName("API provider")
@@ -31,53 +41,79 @@ export class AiAssistantSettingTab extends PluginSettingTab {
         dropdown
           .setValue(this.plugin.settings.provider)
           .onChange(async (value) => {
-            const previous = this.plugin.settings.provider;
             this.plugin.settings.provider = value as ProviderType;
-            this.applyProviderDefaults(previous);
             await this.plugin.saveSettings();
             this.display();
           });
       });
 
+    new Setting(containerEl).setName("API keys").setHeading();
+
+    for (const provider of PROVIDER_TYPES) {
+      new Setting(containerEl)
+        .setName(`${PROVIDER_LABELS[provider]} API key`)
+        .setDesc("Stored in Obsidian's encrypted secret storage.")
+        .addText((text) => {
+          text.inputEl.type = "password";
+          text
+            .setPlaceholder("API key")
+            .setValue(this.plugin.getApiKey(provider))
+            .onChange((value) => {
+              this.plugin.setApiKey(value, provider);
+            });
+        });
+    }
+
+    new Setting(containerEl).setName("Provider settings").setHeading();
+
     new Setting(containerEl)
-      .setName("API key")
-      .setDesc(
-        "Stored in Obsidian's encrypted secret storage, not in the plugin data file. Leave empty for local models that do not require a key.",
-      )
+      .setName("Base URL")
+      .setDesc("The API endpoint for the selected provider.")
       .addText((text) => {
-        text.inputEl.type = "password";
         text
-          .setPlaceholder("sk-...")
-          .setValue(this.plugin.getApiKey())
-          .onChange((value) => {
-            this.plugin.setApiKey(value);
+          .setPlaceholder("https://api.openai.com/v1")
+          .setValue(profile.baseUrl)
+          .onChange(async (value) => {
+            profile.baseUrl = value.trim();
+            await this.plugin.saveSettings();
           });
       });
 
     new Setting(containerEl)
-      .setName("Base URL")
-      .setDesc("The API endpoint. Switching providers fills in the default URL.")
-      .addText((text) => {
+      .setName("Models")
+      .setDesc(
+        "One model per line. This list populates the model selector below.",
+      )
+      .setClass("ai-assistant-setting-full")
+      .addTextArea((text) => {
+        text.inputEl.rows = 4;
+        text.inputEl.addClass("ai-assistant-setting-textarea");
         text
-          .setPlaceholder("https://api.openai.com/v1")
-          .setValue(this.plugin.settings.baseUrl)
+          .setPlaceholder("gpt-4o-mini\ngpt-4o")
+          .setValue(profile.models.join("\n"))
           .onChange(async (value) => {
-            this.plugin.settings.baseUrl = value.trim();
+            const models = parseModelList(value);
+            profile.models = models;
+
+            if (!models.includes(profile.model)) {
+              profile.model = models[0] ?? "";
+            }
+
             await this.plugin.saveSettings();
+            this.fillModelDropdown(modelDropdown, profile);
           });
       });
 
     new Setting(containerEl)
       .setName("Model")
-      .setDesc("The model name sent to the API.")
-      .addText((text) => {
-        text
-          .setPlaceholder("gpt-4o-mini")
-          .setValue(this.plugin.settings.model)
-          .onChange(async (value) => {
-            this.plugin.settings.model = value.trim();
-            await this.plugin.saveSettings();
-          });
+      .setDesc("The model used for the selected provider.")
+      .addDropdown((dropdown) => {
+        modelDropdown = dropdown;
+        this.fillModelDropdown(dropdown, profile);
+        dropdown.onChange(async (value) => {
+          profile.model = value;
+          await this.plugin.saveSettings();
+        });
       });
 
     new Setting(containerEl).setName("Instructions").setHeading();
@@ -129,22 +165,44 @@ export class AiAssistantSettingTab extends PluginSettingTab {
       });
   }
 
-  private applyProviderDefaults(previous: ProviderType): void {
-    const previousDefaults = PROVIDER_DEFAULTS[previous];
-    const nextDefaults = PROVIDER_DEFAULTS[this.plugin.settings.provider];
-
-    if (
-      !this.plugin.settings.baseUrl ||
-      this.plugin.settings.baseUrl === previousDefaults.baseUrl
-    ) {
-      this.plugin.settings.baseUrl = nextDefaults.baseUrl;
+  private fillModelDropdown(
+    dropdown: DropdownComponent | null,
+    profile: ProviderProfile,
+  ): void {
+    if (!dropdown) {
+      return;
     }
 
-    if (
-      !this.plugin.settings.model ||
-      this.plugin.settings.model === previousDefaults.model
-    ) {
-      this.plugin.settings.model = nextDefaults.model;
+    dropdown.selectEl.empty();
+
+    if (!profile.models.length) {
+      dropdown.addOption("", "No models configured");
+      dropdown.setValue("");
+      dropdown.setDisabled(true);
+      return;
     }
+
+    if (!profile.models.includes(profile.model)) {
+      profile.model = profile.models[0];
+    }
+
+    dropdown.setDisabled(false);
+
+    for (const model of profile.models) {
+      dropdown.addOption(model, model);
+    }
+
+    dropdown.setValue(profile.model);
   }
+}
+
+function parseModelList(value: string): string[] {
+  return [
+    ...new Set(
+      value
+        .split(/\r?\n/)
+        .map((model) => model.trim())
+        .filter(Boolean),
+    ),
+  ];
 }
