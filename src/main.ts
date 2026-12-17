@@ -1,6 +1,8 @@
-import { Plugin } from "obsidian";
+import { Notice, Plugin, type Editor } from "obsidian";
 import { AiAssistantSettingTab } from "./settings";
 import { DEFAULT_SETTINGS, type AiAssistantSettings } from "./types";
+import { PromptModal } from "./prompt-modal";
+import { ASSISTANT_VIEW_TYPE, AssistantView } from "./view";
 
 export default class AiAssistantPlugin extends Plugin {
   settings: AiAssistantSettings = { ...DEFAULT_SETTINGS };
@@ -8,10 +10,76 @@ export default class AiAssistantPlugin extends Plugin {
   async onload(): Promise<void> {
     await this.loadSettings();
     this.addSettingTab(new AiAssistantSettingTab(this.app, this));
+
+    this.registerView(
+      ASSISTANT_VIEW_TYPE,
+      (leaf) => new AssistantView(leaf, this),
+    );
+
+    this.addRibbonIcon("sparkles", "Open AI Assistant", () => {
+      void this.activateView();
+    });
+
+    this.addCommand({
+      id: "open-assistant",
+      name: "Open assistant",
+      callback: () => {
+        void this.activateView();
+      },
+    });
+
+    this.addCommand({
+      id: "prompt-about-selection",
+      name: "Prompt about selection…",
+      editorCallback: (editor: Editor) => {
+        new PromptModal(this.app, this, editor, editor.getSelection()).open();
+      },
+    });
+
+    this.registerEvent(
+      this.app.workspace.on("editor-menu", (menu, editor) => {
+        if (!editor.getSelection().trim()) {
+          return;
+        }
+
+        menu.addItem((item) => {
+          item
+            .setTitle("AI: improve text…")
+            .setIcon("sparkles")
+            .onClick(() => {
+              new PromptModal(
+                this.app,
+                this,
+                editor,
+                editor.getSelection(),
+              ).open();
+            });
+        });
+      }),
+    );
   }
 
   onunload(): void {
-    // Cleanup goes here.
+    this.app.workspace.detachLeavesOfType(ASSISTANT_VIEW_TYPE);
+  }
+
+  private async activateView(): Promise<void> {
+    const existing = this.app.workspace.getLeavesOfType(ASSISTANT_VIEW_TYPE);
+    let leaf = existing[0];
+
+    if (!leaf) {
+      const rightLeaf = this.app.workspace.getRightLeaf(false);
+
+      if (!rightLeaf) {
+        new Notice("Could not open the right sidebar.");
+        return;
+      }
+
+      leaf = rightLeaf;
+      await leaf.setViewState({ type: ASSISTANT_VIEW_TYPE, active: true });
+    }
+
+    await this.app.workspace.revealLeaf(leaf);
   }
 
   async loadSettings(): Promise<void> {
