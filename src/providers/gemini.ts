@@ -1,6 +1,7 @@
 import type { ChatRequest } from "../types";
 import {
   getBaseUrl,
+  getProviderProfile,
   getSystemPrompt,
   parseDataUrl,
   postJson,
@@ -17,7 +18,7 @@ export async function requestGemini({
     throw new Error("Set an API key in Settings → AI Assistant.");
   }
 
-  const model = settings.model.trim().replace(/^models\//, "");
+  const model = getProviderProfile(settings).model.trim().replace(/^models\//, "");
   const baseUrl = getBaseUrl(
     settings,
     "https://generativelanguage.googleapis.com/v1beta",

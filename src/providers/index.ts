@@ -2,11 +2,12 @@ import type { ChatRequest } from "../types";
 import { requestAnthropic } from "./anthropic";
 import { requestGemini } from "./gemini";
 import { requestOpenAi } from "./openai";
+import { getProviderProfile } from "./shared";
 
 export async function requestChat(request: ChatRequest): Promise<string> {
   const { settings } = request;
 
-  if (!settings.model.trim()) {
+  if (!getProviderProfile(settings).model.trim()) {
     throw new Error("Set a model in Settings → AI Assistant.");
   }
 

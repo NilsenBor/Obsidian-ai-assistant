@@ -1,21 +1,36 @@
-import { PROVIDER_DEFAULTS, type ProviderType } from "./provider";
+import {
+  PROVIDER_DEFAULTS,
+  type ProviderProfile,
+  type ProviderType,
+} from "./provider";
 
 export interface AiAssistantSettings {
   provider: ProviderType;
-  baseUrl: string;
-  model: string;
+  providers: Record<ProviderType, ProviderProfile>;
   systemPrompt: string;
   rules: string;
   supportsImages: boolean;
 }
 
-export const DEFAULT_SETTINGS: AiAssistantSettings = {
-  provider: "openai",
-  baseUrl: PROVIDER_DEFAULTS.openai.baseUrl,
-  model: PROVIDER_DEFAULTS.openai.model,
-  systemPrompt:
-    "You are a writing assistant embedded in Obsidian. Improve the user's text while preserving its meaning, language, and Markdown formatting.",
-  rules:
-    "Return only the resulting text unless the user asks for an explanation. Keep the user's language unless they ask for a translation.",
-  supportsImages: true,
-};
+const DEFAULT_SYSTEM_PROMPT =
+  "You are a writing assistant embedded in Obsidian. Improve the user's text while preserving its meaning, language, and Markdown formatting.";
+const DEFAULT_RULES =
+  "Return only the resulting text unless the user asks for an explanation. Keep the user's language unless they ask for a translation.";
+
+function cloneProfile(profile: ProviderProfile): ProviderProfile {
+  return { ...profile, models: [...profile.models] };
+}
+
+export function createDefaultSettings(): AiAssistantSettings {
+  return {
+    provider: "openai",
+    providers: {
+      openai: cloneProfile(PROVIDER_DEFAULTS.openai),
+      anthropic: cloneProfile(PROVIDER_DEFAULTS.anthropic),
+      gemini: cloneProfile(PROVIDER_DEFAULTS.gemini),
+    },
+    systemPrompt: DEFAULT_SYSTEM_PROMPT,
+    rules: DEFAULT_RULES,
+    supportsImages: true,
+  };
+}

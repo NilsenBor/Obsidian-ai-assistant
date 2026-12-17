@@ -1,5 +1,10 @@
 import type { ChatMessage, ChatRequest } from "../types";
-import { getBaseUrl, getSystemPrompt, postJson } from "./shared";
+import {
+  getBaseUrl,
+  getProviderProfile,
+  getSystemPrompt,
+  postJson,
+} from "./shared";
 
 function openAiContent(message: ChatMessage): unknown {
   if (!message.images?.length) {
@@ -43,7 +48,7 @@ export async function requestOpenAi({
   ];
 
   const data = await postJson(url, headers, {
-    model: settings.model.trim(),
+    model: getProviderProfile(settings).model.trim(),
     messages: apiMessages,
   });
   const content = data?.choices?.[0]?.message?.content;
