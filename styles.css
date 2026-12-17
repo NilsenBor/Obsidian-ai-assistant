@@ -317,3 +317,131 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.ai-assistant-changes {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ai-assistant-changes-title {
+  font-weight: 600;
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+}
+
+.ai-assistant-change {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  background: var(--background-primary);
+  overflow: hidden;
+}
+
+.ai-assistant-change-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--text-normal);
+}
+
+.ai-assistant-change-summary::-webkit-details-marker {
+  display: none;
+}
+
+.ai-assistant-change-summary::before {
+  content: "▸";
+  flex: 0 0 auto;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.ai-assistant-change[open] > .ai-assistant-change-summary::before {
+  content: "▾";
+}
+
+.ai-assistant-change-summary:hover {
+  background: var(--background-modifier-hover);
+}
+
+.ai-assistant-change-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller);
+}
+
+.ai-assistant-change-stats {
+  display: inline-flex;
+  gap: 4px;
+  flex: 0 0 auto;
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller);
+}
+
+.ai-assistant-change-stat.added {
+  color: var(--text-success);
+}
+
+.ai-assistant-change-stat.removed {
+  color: var(--text-error);
+}
+
+.ai-assistant-change-status {
+  flex: 0 0 auto;
+  font-size: var(--font-ui-smaller);
+}
+
+.ai-assistant-change-status.accepted {
+  color: var(--text-success);
+}
+
+.ai-assistant-change-status.rejected {
+  color: var(--text-error);
+}
+
+.ai-assistant-change-body {
+  max-height: 280px;
+  overflow: auto;
+  border-top: 1px solid var(--background-modifier-border);
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller);
+  line-height: 1.4;
+}
+
+.ai-assistant-diff-line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 0 8px;
+}
+
+.ai-assistant-diff-line.added {
+  background: rgba(46, 160, 67, 0.16);
+}
+
+.ai-assistant-diff-line.removed {
+  background: rgba(248, 81, 73, 0.16);
+}
+
+.ai-assistant-diff-line.hunk {
+  color: var(--text-muted);
+  background: var(--background-secondary);
+}
+
+.ai-assistant-change-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px;
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+.ai-assistant-change-actions button {
+  cursor: pointer;
+}
