@@ -36,7 +36,12 @@ function isFileChange(value: unknown): value is FileChange {
       change.kind === "create" ||
       change.kind === "delete" ||
       change.kind === "create-folder" ||
-      change.kind === "delete-folder") &&
+      change.kind === "delete-folder" ||
+      change.kind === "move-file" ||
+      change.kind === "move-folder" ||
+      change.kind === "duplicate-file" ||
+      change.kind === "duplicate-folder") &&
+    (change.fromPath === undefined || typeof change.fromPath === "string") &&
     (change.status === "pending" ||
       change.status === "accepted" ||
       change.status === "rejected" ||

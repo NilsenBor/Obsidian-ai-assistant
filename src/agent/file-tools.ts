@@ -1,6 +1,10 @@
 import { TFile, TFolder, type App } from "obsidian";
 import type { FileChange, ToolCall, ToolDefinition } from "../types";
-import { createFileChange, createFolderChange } from "./diff";
+import {
+  createFileChange,
+  createFolderChange,
+  createMoveChange,
+} from "./diff";
 import {
   getFilePath,
   getParentPath,
@@ -187,6 +191,86 @@ export const FILE_TOOLS: ToolDefinition[] = [
       additionalProperties: false,
     },
   },
+  {
+    name: "move_file",
+    description:
+      "Propose moving or renaming a file. Use a new path in the same folder to rename it, or a path in another folder to move it. Parent folders at the destination are created automatically. The change is staged and only applied after the user accepts it.",
+    parameters: {
+      type: "object",
+      properties: {
+        path: {
+          type: "string",
+          description: "Current vault-relative path to the file.",
+        },
+        new_path: {
+          type: "string",
+          description: "New vault-relative path for the file.",
+        },
+      },
+      required: ["path", "new_path"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "move_folder",
+    description:
+      "Propose moving or renaming a folder. Use a new path in the same parent to rename it, or a path elsewhere to move it. A folder cannot be moved into itself. The change is staged and only applied after the user accepts it.",
+    parameters: {
+      type: "object",
+      properties: {
+        path: {
+          type: "string",
+          description: "Current vault-relative path to the folder.",
+        },
+        new_path: {
+          type: "string",
+          description: "New vault-relative path for the folder.",
+        },
+      },
+      required: ["path", "new_path"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "duplicate_file",
+    description:
+      "Propose creating a copy of a text file at a new path. The copy is staged and only created after the user accepts it.",
+    parameters: {
+      type: "object",
+      properties: {
+        path: {
+          type: "string",
+          description: "Vault-relative path to the source file.",
+        },
+        new_path: {
+          type: "string",
+          description: "Vault-relative path for the copy.",
+        },
+      },
+      required: ["path", "new_path"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "duplicate_folder",
+    description:
+      "Propose creating a recursive copy of a folder with its text files at a new path. The copy is staged and only created after the user accepts it.",
+    parameters: {
+      type: "object",
+      properties: {
+        path: {
+          type: "string",
+          description: "Vault-relative path to the source folder.",
+        },
+        new_path: {
+          type: "string",
+          description: "Vault-relative path for the copied folder.",
+        },
+      },
+      required: ["path", "new_path"],
+      additionalProperties: false,
+    },
+  },
 ];
 
 interface StagedFile {
@@ -204,6 +288,7 @@ export class FileEditStaging {
   private files = new Map<string, StagedFile>();
   private createdFolders = new Set<string>();
   private deletedFolders = new Map<string, DeletedFolderSnapshot>();
+  private extraChanges: FileChange[] = [];
 
   constructor(app: App) {
     this.app = app;
@@ -312,6 +397,13 @@ export class FileEditStaging {
       return { ok: false, error: `File or folder already exists: ${path}` };
     }
 
+    if (this.extraChanges.some((change) => change.path === path)) {
+      return {
+        ok: false,
+        error: `Path is reserved by a staged operation: ${path}`,
+      };
+    }
+
     const parentConflict = this.getParentFileConflict(path);
 
     if (parentConflict) {
@@ -354,6 +446,13 @@ export class FileEditStaging {
 
     if (this.app.vault.getAbstractFileByPath(path)) {
       return { ok: false, error: `File or folder already exists: ${path}` };
+    }
+
+    if (this.extraChanges.some((change) => change.path === path)) {
+      return {
+        ok: false,
+        error: `Path is reserved by a staged operation: ${path}`,
+      };
     }
 
     const parentConflict = this.getParentFileConflict(path);
@@ -452,6 +551,228 @@ export class FileEditStaging {
     return { ok: true };
   }
 
+  async moveFile(
+    fromPath: string,
+    toPath: string,
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    return this.movePath(fromPath, toPath, "move-file");
+  }
+
+  async moveFolder(
+    fromPath: string,
+    toPath: string,
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    return this.movePath(fromPath, toPath, "move-folder");
+  }
+
+  async duplicateFile(
+    fromPath: string,
+    toPath: string,
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (fromPath === toPath) {
+      return { ok: false, error: "The source and destination are the same." };
+    }
+
+    const source = await this.read(fromPath);
+
+    if (!source.exists) {
+      return { ok: false, error: `File not found: ${fromPath}` };
+    }
+
+    const unavailable = this.getDestinationConflict(toPath);
+
+    if (unavailable) {
+      return { ok: false, error: unavailable };
+    }
+
+    this.extraChanges.push(
+      createFileChange(
+        toPath,
+        "",
+        source.content,
+        "duplicate-file",
+        fromPath,
+      ),
+    );
+
+    return { ok: true };
+  }
+
+  async duplicateFolder(
+    fromPath: string,
+    toPath: string,
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (fromPath === toPath) {
+      return { ok: false, error: "The source and destination are the same." };
+    }
+
+    if (toPath.startsWith(`${fromPath}/`)) {
+      return {
+        ok: false,
+        error: "A folder cannot be duplicated into itself.",
+      };
+    }
+
+    const source = this.app.vault.getAbstractFileByPath(fromPath);
+
+    if (!(source instanceof TFolder)) {
+      return { ok: false, error: `Folder not found: ${fromPath}` };
+    }
+
+    if (this.isUnderDeletedFolder(fromPath)) {
+      return {
+        ok: false,
+        error: `Source folder is staged for deletion: ${fromPath}`,
+      };
+    }
+
+    if (this.hasStagedChangesUnder(fromPath)) {
+      return {
+        ok: false,
+        error: `Source folder has staged changes: ${fromPath}`,
+      };
+    }
+
+    const unavailable = this.getDestinationConflict(toPath);
+
+    if (unavailable) {
+      return { ok: false, error: unavailable };
+    }
+
+    const sourceFiles: { path: string; content: string }[] = [];
+    const sourceFolders: string[] = [];
+
+    try {
+      await this.collectFolder(source, sourceFiles, sourceFolders);
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+
+    const files = sourceFiles.map((file) => ({
+      path: toPath + file.path.slice(fromPath.length),
+      content: file.content,
+    }));
+    const folders = sourceFolders.map(
+      (folder) => toPath + folder.slice(fromPath.length),
+    );
+
+    this.extraChanges.push(
+      createFolderChange(
+        toPath,
+        "duplicate-folder",
+        files,
+        folders,
+        fromPath,
+      ),
+    );
+
+    return { ok: true };
+  }
+
+  private async movePath(
+    fromPath: string,
+    toPath: string,
+    kind: "move-file" | "move-folder",
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (fromPath === toPath) {
+      return { ok: false, error: "The source and destination are the same." };
+    }
+
+    const source = this.app.vault.getAbstractFileByPath(fromPath);
+
+    if (kind === "move-file") {
+      if (!(source instanceof TFile)) {
+        return { ok: false, error: `File not found: ${fromPath}` };
+      }
+
+      if (this.isUnderDeletedFolder(fromPath)) {
+        return {
+          ok: false,
+          error: `File is inside a folder staged for deletion: ${fromPath}`,
+        };
+      }
+
+      const staged = this.files.get(fromPath);
+
+      if (
+        staged &&
+        (staged.original === null ||
+          staged.working === null ||
+          staged.original !== staged.working)
+      ) {
+        return {
+          ok: false,
+          error: `File has staged changes: ${fromPath}`,
+        };
+      }
+    } else {
+      if (!(source instanceof TFolder)) {
+        return { ok: false, error: `Folder not found: ${fromPath}` };
+      }
+
+      if (source.path === "/") {
+        return { ok: false, error: "The vault root cannot be moved." };
+      }
+
+      if (toPath.startsWith(`${fromPath}/`)) {
+        return {
+          ok: false,
+          error: "A folder cannot be moved into itself.",
+        };
+      }
+
+      if (this.isUnderDeletedFolder(fromPath)) {
+        return {
+          ok: false,
+          error: `Folder is staged for deletion: ${fromPath}`,
+        };
+      }
+
+      if (this.hasStagedChangesUnder(fromPath)) {
+        return {
+          ok: false,
+          error: `Folder has staged changes: ${fromPath}`,
+        };
+      }
+    }
+
+    const unavailable = this.getDestinationConflict(toPath);
+
+    if (unavailable) {
+      return { ok: false, error: unavailable };
+    }
+
+    this.extraChanges.push(createMoveChange(toPath, fromPath, kind));
+    return { ok: true };
+  }
+
+  private getDestinationConflict(path: string): string | null {
+    if (this.isPathReserved(path)) {
+      return `Destination already exists: ${path}`;
+    }
+
+    return this.getParentFileConflict(path);
+  }
+
+  private isPathReserved(path: string): boolean {
+    if (this.isUnderDeletedFolder(path) || this.deletedFolders.has(path)) {
+      return true;
+    }
+
+    if (this.app.vault.getAbstractFileByPath(path)) {
+      return true;
+    }
+
+    if (this.createdFolders.has(path) || this.files.has(path)) {
+      return true;
+    }
+
+    return this.extraChanges.some((change) => change.path === path);
+  }
+
   getChanges(): FileChange[] {
     const changes: FileChange[] = [];
 
@@ -484,6 +805,8 @@ export class FileEditStaging {
       );
     }
 
+    changes.push(...this.extraChanges);
+
     return changes.sort((left, right) => left.path.localeCompare(right.path));
   }
 
@@ -503,6 +826,16 @@ export class FileEditStaging {
     const vaultParent = this.app.vault.getAbstractFileByPath(parent);
 
     if (vaultParent instanceof TFile) {
+      return `Parent path is a file: ${parent}`;
+    }
+
+    const extraParent = this.extraChanges.find(
+      (change) =>
+        change.path === parent &&
+        (change.kind === "move-file" || change.kind === "duplicate-file"),
+    );
+
+    if (extraParent) {
       return `Parent path is a file: ${parent}`;
     }
 
@@ -681,6 +1014,47 @@ export async function executeFileTool(
 
   if (isProtectedPath(path)) {
     return `Error: ${path} is a protected system path.`;
+  }
+
+  if (
+    call.name === "move_file" ||
+    call.name === "move_folder" ||
+    call.name === "duplicate_file" ||
+    call.name === "duplicate_folder"
+  ) {
+    const newPath = getFilePath(args.new_path);
+
+    if (!newPath) {
+      return "Error: invalid destination path. Use a vault-relative path without '..'.";
+    }
+
+    if (isProtectedPath(newPath)) {
+      return `Error: ${newPath} is a protected system path.`;
+    }
+
+    if (call.name === "duplicate_file" && isBinaryPath(path)) {
+      return `Error: ${path} looks like a binary file, which is not supported.`;
+    }
+
+    const result =
+      call.name === "move_file"
+        ? await staging.moveFile(path, newPath)
+        : call.name === "move_folder"
+          ? await staging.moveFolder(path, newPath)
+          : call.name === "duplicate_file"
+            ? await staging.duplicateFile(path, newPath)
+            : await staging.duplicateFolder(path, newPath);
+
+    if (!result.ok) {
+      return `Error: ${result.error}`;
+    }
+
+    const verb =
+      call.name === "move_file" || call.name === "move_folder"
+        ? "Move"
+        : "Duplication";
+
+    return `${verb} staged for ${path} -> ${newPath}. It will be applied only after the user accepts the change.`;
   }
 
   if (call.name === "read_file" || call.name === "edit_file") {

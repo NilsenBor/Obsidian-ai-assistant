@@ -6,6 +6,7 @@ export function createFileChange(
   before: string,
   after: string,
   kind: FileChangeKind = "edit",
+  fromPath?: string,
 ): FileChange {
   let additions = 0;
   let deletions = 0;
@@ -23,6 +24,7 @@ export function createFileChange(
   return {
     path,
     kind,
+    fromPath,
     diff: createPatch(path, before, after, undefined, undefined, {
       context: 3,
     }),
@@ -36,27 +38,53 @@ export function createFileChange(
 
 export function createFolderChange(
   path: string,
-  kind: "create-folder" | "delete-folder",
+  kind: "create-folder" | "delete-folder" | "duplicate-folder",
   files?: { path: string; content: string }[],
   folders?: string[],
+  fromPath?: string,
 ): FileChange {
   const fileList = files ?? [];
-  const diff = fileList.length
-    ? [
-        `@@ delete folder ${path}`,
-        ...fileList.map((file) => `- ${file.path}`),
-        "",
-      ].join("\n")
-    : "";
+  let diff = "";
+
+  if (kind === "delete-folder" && fileList.length) {
+    diff = [
+      `@@ delete folder ${path}`,
+      ...fileList.map((file) => `- ${file.path}`),
+      "",
+    ].join("\n");
+  } else if (kind === "duplicate-folder" && fileList.length) {
+    diff = [
+      `@@ duplicate folder ${path}`,
+      ...fileList.map((file) => `+ ${file.path}`),
+      "",
+    ].join("\n");
+  }
 
   return {
     path,
     kind,
+    fromPath,
     diff,
-    additions: 0,
-    deletions: fileList.length,
+    additions: kind === "duplicate-folder" ? fileList.length : 0,
+    deletions: kind === "delete-folder" ? fileList.length : 0,
     status: "pending",
     files,
     folders,
+  };
+}
+
+export function createMoveChange(
+  path: string,
+  fromPath: string,
+  kind: "move-file" | "move-folder",
+): FileChange {
+  return {
+    path,
+    kind,
+    fromPath,
+    diff: "",
+    additions: 0,
+    deletions: 0,
+    status: "pending",
   };
 }
