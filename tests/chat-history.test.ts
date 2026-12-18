@@ -157,6 +157,40 @@ describe("ChatHistoryStore", () => {
     expect(change?.folders).toEqual(["Folder"]);
   });
 
+  it("persists pasted file references and uses them for the title", () => {
+    const { app } = createStorageApp();
+    const store = new ChatHistoryStore(app);
+    const session = store.createSession();
+
+    store.appendMessage(session.id, {
+      role: "user",
+      text: "",
+      references: [
+        {
+          path: "Notes/A.md",
+          name: "A.md",
+          startLine: 1,
+          endLine: 3,
+          text: "alpha\nbeta",
+        },
+      ],
+    });
+    store.flush();
+
+    const active = new ChatHistoryStore(app).getActiveSession();
+
+    expect(active?.title).toBe("A.md");
+    expect(active?.messages[0].references).toEqual([
+      {
+        path: "Notes/A.md",
+        name: "A.md",
+        startLine: 1,
+        endLine: 3,
+        text: "alpha\nbeta",
+      },
+    ]);
+  });
+
   it("ignores malformed stored history", () => {
     const { app, storage } = createStorageApp();
     storage["ai-assistant-chat-history"] = {

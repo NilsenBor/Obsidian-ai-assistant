@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
-import { runFileAgentTurn } from "../src/agent/file-agent";
+import { formatUserMessageText, runFileAgentTurn } from "../src/agent/file-agent";
 import { VaultIndex } from "../src/agent/vault-index";
 import { createDefaultSettings } from "../src/types";
 import { DONE, openAiEvent, sseResponse, textResponse } from "./helpers";
@@ -223,5 +223,25 @@ describe("file agent", () => {
     expect(result.text).toBe("Found it.");
     expect(result.changes).toEqual([]);
     expect(JSON.stringify(calls[1].messages)).toContain("Notes/Project.md");
+  });
+
+  it("formats pasted file references as context for the model", () => {
+    const text = formatUserMessageText({
+      role: "user",
+      text: "Explain this",
+      references: [
+        {
+          path: "Notes/A.md",
+          name: "A.md",
+          startLine: 2,
+          endLine: 4,
+          text: "alpha\nbeta",
+        },
+      ],
+    });
+
+    expect(text).toContain('<context file="Notes/A.md" lines="2-4">');
+    expect(text).toContain("alpha\nbeta");
+    expect(text.endsWith("Explain this")).toBe(true);
   });
 });
