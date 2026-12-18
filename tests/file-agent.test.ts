@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
 import { runFileAgentTurn } from "../src/agent/file-agent";
+import { VaultIndex } from "../src/agent/vault-index";
 import { createDefaultSettings } from "../src/types";
 import { DONE, openAiEvent, sseResponse, textResponse } from "./helpers";
 import { createTestVault } from "./helpers/vault";
@@ -172,5 +173,55 @@ describe("file agent", () => {
       after: "Plan",
     });
     expect(app.vault.getAbstractFileByPath("Projects/Plan.md")).toBeNull();
+  });
+
+  it("searches the vault through the agent", async () => {
+    const { app } = createTestVault({
+      "Notes/Project.md": "Project plan details.",
+    });
+    const index = new VaultIndex(app);
+    const calls: any[] = [];
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async (_url: string, init: RequestInit) => {
+        calls.push(JSON.parse(String(init.body)));
+        return sseResponse([
+          openAiEvent({
+            tool_calls: [
+              {
+                index: 0,
+                id: "call1",
+                type: "function",
+                function: {
+                  name: "search_vault",
+                  arguments: JSON.stringify({ query: "project plan" }),
+                },
+              },
+            ],
+          }),
+          DONE,
+        ]);
+      })
+      .mockImplementationOnce(async (_url: string, init: RequestInit) => {
+        calls.push(JSON.parse(String(init.body)));
+        return sseResponse([
+          openAiEvent({ content: "Found it." }),
+          DONE,
+        ]);
+      });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await runFileAgentTurn({
+      app,
+      settings: createDefaultSettings(),
+      apiKey: "test-key",
+      messages: [{ role: "user", text: "Find the project plan" }],
+      vaultIndex: index,
+    });
+
+    expect(result.text).toBe("Found it.");
+    expect(result.changes).toEqual([]);
+    expect(JSON.stringify(calls[1].messages)).toContain("Notes/Project.md");
   });
 });
