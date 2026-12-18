@@ -83,6 +83,17 @@ describe("ChatHistoryStore", () => {
       ?.messages[0].changes?.[0];
     expect(afterAccept?.status).toBe("accepted");
     expect(afterAccept?.before).toBeUndefined();
+
+    if (change) {
+      change.status = "reverted";
+      restored.markDirty();
+      restored.flush();
+    }
+
+    const afterRevert = new ChatHistoryStore(app)
+      .getActiveSession()
+      ?.messages[0].changes?.[0];
+    expect(afterRevert?.status).toBe("reverted");
   });
 
   it("drops images and keeps text when storage is full", () => {

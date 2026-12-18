@@ -524,6 +524,10 @@
   color: var(--text-error);
 }
 
+.ai-assistant-change-status.reverted {
+  color: var(--text-muted);
+}
+
 .ai-assistant-change-body {
   max-height: 280px;
   overflow: auto;
