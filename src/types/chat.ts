@@ -5,11 +5,16 @@ export type FileChangeKind =
   | "create"
   | "delete"
   | "create-folder"
-  | "delete-folder";
+  | "delete-folder"
+  | "move-file"
+  | "move-folder"
+  | "duplicate-file"
+  | "duplicate-folder";
 
 export interface FileChange {
   path: string;
   kind?: FileChangeKind;
+  fromPath?: string;
   diff: string;
   additions: number;
   deletions: number;
