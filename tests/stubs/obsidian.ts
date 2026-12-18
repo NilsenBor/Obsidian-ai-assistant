@@ -1,0 +1,123 @@
+export class App {}
+
+export class Component {
+  load(): void {}
+  unload(): void {}
+}
+
+export class ItemView {
+  app: App | undefined;
+  contentEl: HTMLElement = {} as HTMLElement;
+  leaf: unknown;
+  constructor(leaf?: unknown) {
+    this.leaf = leaf;
+  }
+}
+
+export class Modal {
+  app: App | undefined;
+  contentEl: HTMLElement = {} as HTMLElement;
+  modalEl: HTMLElement = {} as HTMLElement;
+  constructor(app?: App) {
+    this.app = app;
+  }
+  onOpen(): void {}
+  onClose(): void {}
+  close(): void {}
+  setTitle(): this {
+    return this;
+  }
+}
+
+export class Plugin {
+  app: App;
+  manifest: unknown;
+
+  constructor(app: App, manifest: unknown) {
+    this.app = app;
+    this.manifest = manifest;
+  }
+
+  async loadData(): Promise<unknown> {
+    return null;
+  }
+
+  async saveData(_data: unknown): Promise<void> {}
+  addSettingTab(): void {}
+  registerView(): void {}
+  addRibbonIcon(): void {}
+  addCommand(): void {}
+  registerEvent(): void {}
+}
+
+export class Notice {
+  constructor(_message?: string) {}
+}
+
+export class PluginSettingTab {
+  app: App;
+  plugin: unknown;
+  containerEl: HTMLElement = {} as HTMLElement;
+
+  constructor(app: App, plugin: unknown) {
+    this.app = app;
+    this.plugin = plugin;
+  }
+
+  display(): void {}
+}
+
+export class Setting {
+  setName(): this {
+    return this;
+  }
+  setDesc(): this {
+    return this;
+  }
+  setClass(): this {
+    return this;
+  }
+  setHeading(): this {
+    return this;
+  }
+  addText(): this {
+    return this;
+  }
+  addTextArea(): this {
+    return this;
+  }
+  addDropdown(): this {
+    return this;
+  }
+  addToggle(): this {
+    return this;
+  }
+  addButton(): this {
+    return this;
+  }
+}
+
+export class MarkdownRenderer {
+  static async render(): Promise<void> {}
+}
+
+export function setIcon(): void {}
+
+export class TFile {
+  path: string;
+  extension: string;
+
+  constructor(path: string) {
+    this.path = path;
+    const name = path.split("/").pop() ?? "";
+    const dot = name.lastIndexOf(".");
+    this.extension = dot === -1 ? "" : name.slice(dot + 1);
+  }
+}
+
+export function normalizePath(path: string): string {
+  return path
+    .replace(/\\/g, "/")
+    .replace(/\/+/g, "/")
+    .replace(/^\/+|\/+$/g, "");
+}
