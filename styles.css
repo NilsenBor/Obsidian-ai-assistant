@@ -78,6 +78,10 @@
   white-space: pre-wrap;
 }
 
+.ai-assistant-message.ai-assistant-streaming {
+  white-space: pre-wrap;
+}
+
 .ai-assistant-message .markdown-rendered {
   font-size: inherit;
   line-height: inherit;
@@ -186,16 +190,6 @@
   cursor: not-allowed;
 }
 
-.ai-assistant-send-button.is-loading svg {
-  animation: ai-assistant-spin 1s linear infinite;
-}
-
-@keyframes ai-assistant-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 .ai-assistant-attachments {
   display: flex;
   flex-wrap: wrap;
@@ -288,6 +282,10 @@
   padding: 10px;
   border-radius: 6px;
   background: var(--background-secondary);
+}
+
+.ai-assistant-result-streaming {
+  white-space: pre-wrap;
 }
 
 .ai-assistant-result-body > :first-child {
