@@ -11,7 +11,7 @@ import {
   getSystemPrompt,
   parseDataUrl,
   parseToolArguments,
-  postJson,
+  postSse,
 } from "./shared";
 
 interface AnthropicMessage {
@@ -106,6 +106,8 @@ export async function requestAnthropic({
   messages,
   tools,
   activeFilePath,
+  signal,
+  onText,
 }: ChatRequest): Promise<ChatResponse> {
   const key = apiKey.trim();
 
@@ -133,6 +135,7 @@ export async function requestAnthropic({
     model: getProviderProfile(settings).model.trim(),
     max_tokens: 4096,
     messages: toAnthropicMessages(messages),
+    stream: true,
   };
 
   if (systemPrompt) {
@@ -147,40 +150,85 @@ export async function requestAnthropic({
     }));
   }
 
-  const data = await postJson(
+  let text = "";
+  const toolUses = new Map<
+    number,
+    { id: string; name: string; json: string }
+  >();
+
+  await postSse(
     url,
     {
       "x-api-key": key,
       "anthropic-version": "2023-06-01",
+      "anthropic-dangerous-direct-browser-access": "true",
     },
     body,
-  );
-  const content = data?.content;
-  let text = "";
-  const toolCalls: ToolCall[] = [];
+    settings,
+    signal,
+    (data) => {
+      if (data?.type === "error") {
+        const message = data.error?.message ?? data.error;
 
-  if (Array.isArray(content)) {
-    for (const block of content) {
-      if (block?.type === "text" && typeof block.text === "string") {
-        text += (text ? "\n" : "") + block.text;
-      } else if (
-        block?.type === "tool_use" &&
-        typeof block.name === "string"
-      ) {
-        toolCalls.push({
-          id: typeof block.id === "string" ? block.id : generateToolCallId(),
-          name: block.name,
-          arguments: JSON.stringify(block.input ?? {}),
-        });
+        throw new Error(
+          typeof message === "string"
+            ? message
+            : "The provider returned an error.",
+        );
       }
-    }
-  }
 
-  text = text.trim();
+      if (data?.type === "content_block_start") {
+        const block = data.content_block;
 
-  if (!text && !toolCalls.length) {
+        if (block?.type === "tool_use") {
+          toolUses.set(data.index, {
+            id:
+              typeof block.id === "string"
+                ? block.id
+                : generateToolCallId(),
+            name: typeof block.name === "string" ? block.name : "",
+            json: "",
+          });
+        }
+
+        return;
+      }
+
+      if (data?.type !== "content_block_delta") {
+        return;
+      }
+
+      const delta = data.delta;
+
+      if (delta?.type === "text_delta" && typeof delta.text === "string") {
+        text += delta.text;
+        onText?.(delta.text);
+      } else if (
+        delta?.type === "input_json_delta" &&
+        typeof delta.partial_json === "string"
+      ) {
+        const tool = toolUses.get(data.index);
+
+        if (tool) {
+          tool.json += delta.partial_json;
+        }
+      }
+    },
+  );
+
+  const toolCalls: ToolCall[] = [...toolUses.entries()]
+    .sort(([left], [right]) => left - right)
+    .map(([, tool]) => ({
+      id: tool.id || generateToolCallId(),
+      name: tool.name,
+      arguments: tool.json || "{}",
+    }))
+    .filter((call) => Boolean(call.name));
+  const finalText = text.trim();
+
+  if (!finalText && !toolCalls.length) {
     throw new Error("The provider returned an empty response.");
   }
 
-  return { text, toolCalls };
+  return { text: finalText, toolCalls };
 }

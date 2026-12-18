@@ -53,6 +53,8 @@ export interface ChatRequest {
   messages: ProviderMessage[];
   tools?: ToolDefinition[];
   activeFilePath?: string;
+  signal?: AbortSignal;
+  onText?: (delta: string) => void;
 }
 
 export interface ChatResponse {

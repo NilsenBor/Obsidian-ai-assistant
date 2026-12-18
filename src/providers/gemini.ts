@@ -11,7 +11,7 @@ import {
   getSystemPrompt,
   parseDataUrl,
   parseToolArguments,
-  postJson,
+  postSse,
 } from "./shared";
 
 interface GeminiContent {
@@ -136,19 +136,7 @@ function toGeminiSchema(value: unknown): unknown {
   return result;
 }
 
-export async function requestGemini({
-  settings,
-  apiKey,
-  messages,
-  tools,
-  activeFilePath,
-}: ChatRequest): Promise<ChatResponse> {
-  const key = apiKey.trim();
-
-  if (!key) {
-    throw new Error("Set an API key in Settings → AI Assistant.");
-  }
-
+function buildGeminiUrl(settings: ChatRequest["settings"]): string {
   const model = getProviderProfile(settings)
     .model.trim()
     .replace(/^models\//, "");
@@ -158,14 +146,39 @@ export async function requestGemini({
   );
   let url: string;
 
-  if (baseUrl.endsWith(":generateContent")) {
+  if (/:generateContent(\?|$)/.test(baseUrl)) {
+    url = baseUrl.replace(/:generateContent/, ":streamGenerateContent");
+  } else if (/:streamGenerateContent(\?|$)/.test(baseUrl)) {
     url = baseUrl;
   } else if (/\/v1(beta)?$/.test(baseUrl)) {
-    url = `${baseUrl}/models/${model}:generateContent`;
+    url = `${baseUrl}/models/${model}:streamGenerateContent`;
   } else {
-    url = `${baseUrl}/v1beta/models/${model}:generateContent`;
+    url = `${baseUrl}/v1beta/models/${model}:streamGenerateContent`;
   }
 
+  if (!/[?&]alt=/.test(url)) {
+    url += url.includes("?") ? "&alt=sse" : "?alt=sse";
+  }
+
+  return url;
+}
+
+export async function requestGemini({
+  settings,
+  apiKey,
+  messages,
+  tools,
+  activeFilePath,
+  signal,
+  onText,
+}: ChatRequest): Promise<ChatResponse> {
+  const key = apiKey.trim();
+
+  if (!key) {
+    throw new Error("Set an API key in Settings → AI Assistant.");
+  }
+
+  const url = buildGeminiUrl(settings);
   const systemPrompt = getSystemPrompt(
     settings,
     Boolean(tools?.length),
@@ -191,48 +204,66 @@ export async function requestGemini({
     ];
   }
 
-  const data = await postJson(
+  let text = "";
+  const toolCalls: ToolCall[] = [];
+
+  await postSse(
     url,
     {
       "x-goog-api-key": key,
     },
     body,
+    settings,
+    signal,
+    (data) => {
+      if (data?.error) {
+        const message = data.error?.message ?? data.error;
+
+        throw new Error(
+          typeof message === "string"
+            ? message
+            : "The provider returned an error.",
+        );
+      }
+
+      const parts = data?.candidates?.[0]?.content?.parts;
+
+      if (!Array.isArray(parts)) {
+        return;
+      }
+
+      for (const part of parts) {
+        if (part?.thought === true) {
+          continue;
+        }
+
+        if (typeof part?.text === "string" && part.text) {
+          text += part.text;
+          onText?.(part.text);
+        }
+
+        if (
+          part?.functionCall &&
+          typeof part.functionCall.name === "string"
+        ) {
+          toolCalls.push({
+            id:
+              typeof part.functionCall.id === "string"
+                ? part.functionCall.id
+                : generateToolCallId(),
+            name: part.functionCall.name,
+            arguments: JSON.stringify(part.functionCall.args ?? {}),
+          });
+        }
+      }
+    },
   );
-  const parts = data?.candidates?.[0]?.content?.parts;
-  let text = "";
-  const toolCalls: ToolCall[] = [];
 
-  if (Array.isArray(parts)) {
-    for (const part of parts) {
-      if (part?.thought === true) {
-        continue;
-      }
+  const finalText = text.trim();
 
-      if (typeof part?.text === "string") {
-        text += part.text;
-      }
-
-      if (
-        part?.functionCall &&
-        typeof part.functionCall.name === "string"
-      ) {
-        toolCalls.push({
-          id:
-            typeof part.functionCall.id === "string"
-              ? part.functionCall.id
-              : generateToolCallId(),
-          name: part.functionCall.name,
-          arguments: JSON.stringify(part.functionCall.args ?? {}),
-        });
-      }
-    }
-  }
-
-  text = text.trim();
-
-  if (!text && !toolCalls.length) {
+  if (!finalText && !toolCalls.length) {
     throw new Error("The provider returned an empty response.");
   }
 
-  return { text, toolCalls };
+  return { text: finalText, toolCalls };
 }

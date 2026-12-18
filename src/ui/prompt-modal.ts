@@ -14,6 +14,7 @@ import {
   renderImagePreviews,
 } from "../utils/images";
 import { requestText } from "../providers";
+import { RequestCancelledError } from "../providers/shared";
 
 export class PromptModal extends Modal {
   private plugin: AiAssistantPlugin;
@@ -23,10 +24,13 @@ export class PromptModal extends Modal {
   private to: EditorPosition;
   private images: string[] = [];
   private busy = false;
+  private abortController: AbortController | null = null;
   private promptInputEl: HTMLTextAreaElement | null = null;
   private attachmentsEl: HTMLElement | null = null;
   private resultEl: HTMLElement | null = null;
   private resultComponent: Component | null = null;
+  private streamingResult = "";
+  private streamingResultEl: HTMLElement | null = null;
   private errorEl: HTMLElement | null = null;
   private sendButtonEl: HTMLButtonElement | null = null;
   private attachButtonEl: HTMLButtonElement | null = null;
@@ -128,6 +132,11 @@ export class PromptModal extends Modal {
     });
     this.sendButtonEl = sendButton;
     sendButton.addEventListener("click", () => {
+      if (this.busy) {
+        this.abortController?.abort();
+        return;
+      }
+
       void this.submit();
     });
 
@@ -165,6 +174,8 @@ export class PromptModal extends Modal {
   }
 
   onClose(): void {
+    this.abortController?.abort();
+    this.abortController = null;
     this.resultComponent?.unload();
     this.resultComponent = null;
     super.onClose();
@@ -252,6 +263,8 @@ export class PromptModal extends Modal {
     }
 
     this.busy = true;
+    this.abortController = new AbortController();
+    const signal = this.abortController.signal;
     this.updateBusyState();
     this.setError(null);
     this.setResult(null);
@@ -268,12 +281,21 @@ export class PromptModal extends Modal {
             images: images.length ? images : undefined,
           },
         ],
+        signal,
+        onText: (delta) => {
+          this.appendStreamingResult(delta);
+        },
       });
 
       this.setResult(response);
     } catch (error) {
-      this.setError(error instanceof Error ? error.message : String(error));
+      this.setResult(null);
+
+      if (!(error instanceof RequestCancelledError)) {
+        this.setError(error instanceof Error ? error.message : String(error));
+      }
     } finally {
+      this.abortController = null;
       this.busy = false;
       this.updateBusyState();
     }
@@ -281,8 +303,8 @@ export class PromptModal extends Modal {
 
   private updateBusyState(): void {
     if (this.sendButtonEl) {
-      this.sendButtonEl.disabled = this.busy;
-      this.sendButtonEl.setText(this.busy ? "Generating…" : "Generate");
+      this.sendButtonEl.disabled = false;
+      this.sendButtonEl.setText(this.busy ? "Cancel" : "Generate");
     }
 
     if (this.attachButtonEl) {
@@ -291,7 +313,31 @@ export class PromptModal extends Modal {
     }
   }
 
+  private appendStreamingResult(delta: string): void {
+    if (!this.resultEl) {
+      return;
+    }
+
+    if (!this.streamingResultEl) {
+      this.resultEl.style.display = "";
+      this.streamingResultEl = this.resultEl.createDiv({
+        cls: "ai-assistant-result-body ai-assistant-result-streaming",
+      });
+    }
+
+    this.streamingResult += delta;
+    this.streamingResultEl.textContent = this.streamingResult;
+  }
+
+  private clearStreamingResult(): void {
+    this.streamingResultEl?.remove();
+    this.streamingResultEl = null;
+    this.streamingResult = "";
+  }
+
   private setResult(text: string | null): void {
+    this.clearStreamingResult();
+
     if (this.resultComponent) {
       this.resultComponent.unload();
       this.resultComponent = null;

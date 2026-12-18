@@ -1,5 +1,6 @@
 import type { App } from "obsidian";
 import { requestChat } from "../providers";
+import { RequestCancelledError } from "../providers/shared";
 import type {
   AiAssistantSettings,
   ChatMessage,
@@ -21,6 +22,8 @@ export interface FileAgentTurnOptions {
   apiKey: string;
   messages: ChatMessage[];
   activeFilePath?: string;
+  signal?: AbortSignal;
+  onText?: (delta: string) => void;
 }
 
 export interface FileAgentTurnResult {
@@ -50,6 +53,11 @@ export async function runFileAgentTurn(
 
   for (let step = 0; step < MAX_TOOL_STEPS; step += 1) {
     let response: ChatResponse;
+    let streamed = false;
+    const onText = (delta: string) => {
+      streamed = true;
+      options.onText?.(delta);
+    };
 
     try {
       response = await requestChat({
@@ -58,9 +66,15 @@ export async function runFileAgentTurn(
         messages: providerMessages,
         tools: FILE_TOOLS,
         activeFilePath: options.activeFilePath,
+        signal: options.signal,
+        onText,
       });
     } catch (error) {
-      if (step !== 0) {
+      if (
+        error instanceof RequestCancelledError ||
+        step !== 0 ||
+        streamed
+      ) {
         throw error;
       }
 
@@ -70,6 +84,8 @@ export async function runFileAgentTurn(
         apiKey: options.apiKey,
         messages: providerMessages,
         activeFilePath: options.activeFilePath,
+        signal: options.signal,
+        onText,
       });
     }
 

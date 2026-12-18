@@ -10,6 +10,8 @@ export interface AiAssistantSettings {
   systemPrompt: string;
   rules: string;
   supportsImages: boolean;
+  requestTimeoutSeconds: number;
+  requestRetries: number;
 }
 
 const DEFAULT_SYSTEM_PROMPT =
@@ -32,5 +34,7 @@ export function createDefaultSettings(): AiAssistantSettings {
     systemPrompt: DEFAULT_SYSTEM_PROMPT,
     rules: DEFAULT_RULES,
     supportsImages: true,
+    requestTimeoutSeconds: 120,
+    requestRetries: 2,
   };
 }

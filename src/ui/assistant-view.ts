@@ -9,6 +9,7 @@ import {
 } from "obsidian";
 import type AiAssistantPlugin from "../main";
 import { runFileAgentTurn } from "../agent/file-agent";
+import { RequestCancelledError } from "../providers/shared";
 import {
   fileToDataUrl,
   getImageFilesFromDataTransfer,
@@ -23,6 +24,9 @@ export class AssistantView extends ItemView {
   private markdownComponents: Component[] = [];
   private pendingImages: string[] = [];
   private busy = false;
+  private abortController: AbortController | null = null;
+  private streamingText = "";
+  private streamingEl: HTMLElement | null = null;
   private errorMessage: string | null = null;
   private chatSelectEl: HTMLSelectElement | null = null;
   private newChatButtonEl: HTMLButtonElement | null = null;
@@ -188,6 +192,11 @@ export class AssistantView extends ItemView {
     setIcon(sendButton, "send");
     this.sendButtonEl = sendButton;
     sendButton.addEventListener("click", () => {
+      if (this.busy) {
+        this.abortController?.abort();
+        return;
+      }
+
       void this.send();
     });
 
@@ -215,6 +224,9 @@ export class AssistantView extends ItemView {
   }
 
   async onClose(): Promise<void> {
+    this.abortController?.abort();
+    this.abortController = null;
+    this.clearStreaming();
     this.unloadMarkdownComponents();
     await super.onClose();
   }
@@ -441,6 +453,8 @@ export class AssistantView extends ItemView {
     this.pendingImages = [];
     this.errorMessage = null;
     this.busy = true;
+    this.abortController = new AbortController();
+    const signal = this.abortController.signal;
 
     this.updateBusyState();
     this.renderChatSelect();
@@ -454,6 +468,10 @@ export class AssistantView extends ItemView {
         apiKey: this.plugin.getApiKey(),
         messages: session.messages,
         activeFilePath: this.app.workspace.getActiveFile()?.path,
+        signal,
+        onText: (delta) => {
+          this.appendStreamingText(delta);
+        },
       });
 
       this.plugin.history.appendMessage(session.id, {
@@ -462,13 +480,44 @@ export class AssistantView extends ItemView {
         changes: result.changes.length ? result.changes : undefined,
       });
     } catch (error) {
-      this.errorMessage = error instanceof Error ? error.message : String(error);
+      if (error instanceof RequestCancelledError) {
+        this.errorMessage = null;
+      } else {
+        this.errorMessage =
+          error instanceof Error ? error.message : String(error);
+      }
     } finally {
+      this.abortController = null;
+      this.clearStreaming();
       this.busy = false;
       this.updateBusyState();
       this.renderChatSelect();
       this.renderMessages();
     }
+  }
+
+  private appendStreamingText(delta: string): void {
+    if (!this.messagesEl) {
+      return;
+    }
+
+    if (!this.streamingEl) {
+      this.messagesEl.querySelector(".ai-assistant-pending")?.remove();
+      this.streamingEl = this.messagesEl.createDiv({
+        cls: "ai-assistant-message assistant ai-assistant-streaming",
+      });
+      this.streamingEl.textContent = "";
+    }
+
+    this.streamingText += delta;
+    this.streamingEl.textContent = this.streamingText;
+    this.messagesEl.scrollTop = this.messagesEl.scrollHeight;
+  }
+
+  private clearStreaming(): void {
+    this.streamingEl?.remove();
+    this.streamingEl = null;
+    this.streamingText = "";
   }
 
   private renderChanges(bubble: HTMLElement, message: ChatMessage): void {
@@ -667,6 +716,10 @@ export class AssistantView extends ItemView {
   }
 
   private async acceptChange(change: FileChange): Promise<void> {
+    if (this.busy) {
+      return;
+    }
+
     if (await this.applyChange(change)) {
       this.plugin.history.markDirty();
       new Notice(`Updated ${change.path}`);
@@ -675,6 +728,10 @@ export class AssistantView extends ItemView {
   }
 
   private async acceptAllChanges(message: ChatMessage): Promise<void> {
+    if (this.busy) {
+      return;
+    }
+
     const pending =
       message.changes?.filter((change) => change.status === "pending") ?? [];
 
@@ -699,7 +756,7 @@ export class AssistantView extends ItemView {
   }
 
   private rejectChange(change: FileChange): void {
-    if (change.status !== "pending") {
+    if (this.busy || change.status !== "pending") {
       return;
     }
 
@@ -711,6 +768,10 @@ export class AssistantView extends ItemView {
   }
 
   private rejectAllChanges(message: ChatMessage): void {
+    if (this.busy) {
+      return;
+    }
+
     const pending =
       message.changes?.filter((change) => change.status === "pending") ?? [];
 
@@ -729,6 +790,10 @@ export class AssistantView extends ItemView {
   }
 
   private async undoChange(change: FileChange): Promise<void> {
+    if (this.busy) {
+      return;
+    }
+
     if (
       change.status !== "accepted" ||
       change.before === undefined ||
@@ -774,17 +839,14 @@ export class AssistantView extends ItemView {
     }
 
     if (this.sendButtonEl) {
-      this.sendButtonEl.disabled = this.busy;
-      setIcon(this.sendButtonEl, this.busy ? "loader-2" : "send");
-      this.sendButtonEl.classList.toggle("is-loading", this.busy);
+      this.sendButtonEl.disabled = false;
+      setIcon(this.sendButtonEl, this.busy ? "square" : "send");
+      this.sendButtonEl.classList.remove("is-loading");
       this.sendButtonEl.setAttribute(
         "aria-label",
-        this.busy ? "Sending…" : "Send",
+        this.busy ? "Stop" : "Send",
       );
-      this.sendButtonEl.setAttribute(
-        "title",
-        this.busy ? "Sending…" : "Send",
-      );
+      this.sendButtonEl.setAttribute("title", this.busy ? "Stop" : "Send");
     }
 
     if (this.attachButtonEl) {
