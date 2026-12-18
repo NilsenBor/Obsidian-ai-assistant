@@ -1,0 +1,136 @@
+import { describe, expect, it } from "vitest";
+import { ChatHistoryStore } from "../src/history/chat-history-store";
+
+function createStorageApp() {
+  const storage: Record<string, unknown> = {};
+  const app = {
+    loadLocalStorage(key: string) {
+      return storage[key]
+        ? JSON.parse(JSON.stringify(storage[key]))
+        : null;
+    },
+    saveLocalStorage(key: string, value: unknown) {
+      storage[key] = JSON.parse(JSON.stringify(value));
+    },
+  } as any;
+
+  return { app, storage };
+}
+
+describe("ChatHistoryStore", () => {
+  it("stores sessions, messages and the active chat", () => {
+    const { app } = createStorageApp();
+    const store = new ChatHistoryStore(app);
+    const session = store.createSession();
+
+    store.appendMessage(session.id, {
+      role: "user",
+      text: "Hello   history world",
+    });
+    store.appendMessage(session.id, {
+      role: "assistant",
+      text: "Hi there",
+    });
+    store.flush();
+
+    const restored = new ChatHistoryStore(app);
+    const active = restored.getActiveSession();
+
+    expect(session.title).toBe("Hello history world");
+    expect(active?.messages).toHaveLength(2);
+    expect(restored.getSessions()).toHaveLength(1);
+    expect(restored.getActiveId()).toBe(session.id);
+  });
+
+  it("persists file change cards and status updates", () => {
+    const { app } = createStorageApp();
+    const store = new ChatHistoryStore(app);
+    const session = store.createSession();
+
+    store.appendMessage(session.id, {
+      role: "assistant",
+      text: "Done",
+      changes: [
+        {
+          path: "Notes/A.md",
+          diff: "@@ -1 +1 @@\n-old\n+new",
+          additions: 1,
+          deletions: 1,
+          status: "pending",
+          before: "old",
+          after: "new",
+        },
+      ],
+    });
+    store.flush();
+
+    const restored = new ChatHistoryStore(app);
+    const change = restored.getActiveSession()?.messages[0].changes?.[0];
+    expect(change?.status).toBe("pending");
+    expect(change?.before).toBe("old");
+
+    if (change) {
+      change.status = "accepted";
+      delete change.before;
+      delete change.after;
+    }
+
+    restored.markDirty();
+    restored.flush();
+
+    const afterAccept = new ChatHistoryStore(app)
+      .getActiveSession()
+      ?.messages[0].changes?.[0];
+    expect(afterAccept?.status).toBe("accepted");
+    expect(afterAccept?.before).toBeUndefined();
+  });
+
+  it("drops images and keeps text when storage is full", () => {
+    const storage: Record<string, unknown> = {};
+    const warnings: string[] = [];
+    const app = {
+      loadLocalStorage(key: string) {
+        return storage[key]
+          ? JSON.parse(JSON.stringify(storage[key]))
+          : null;
+      },
+      saveLocalStorage(key: string, value: unknown) {
+        const json = JSON.stringify(value);
+
+        if (json.includes("data:image")) {
+          throw new Error("QuotaExceededError");
+        }
+
+        storage[key] = JSON.parse(json);
+      },
+    } as any;
+
+    const store = new ChatHistoryStore(app, (message) =>
+      warnings.push(message),
+    );
+    const session = store.createSession();
+    store.appendMessage(session.id, {
+      role: "user",
+      text: "Describe this",
+      images: ["data:image/png;base64,AAAA"],
+    });
+    store.flush();
+
+    const saved = storage["ai-assistant-chat-history"] as any;
+    expect(saved.sessions[0].messages[0].text).toBe("Describe this");
+    expect(saved.sessions[0].messages[0].images).toBeUndefined();
+    expect(warnings).toHaveLength(1);
+  });
+
+  it("ignores malformed stored history", () => {
+    const { app, storage } = createStorageApp();
+    storage["ai-assistant-chat-history"] = {
+      activeId: "missing",
+      sessions: [{ id: "bad" }],
+    };
+
+    const store = new ChatHistoryStore(app);
+    expect(store.getSessions()).toEqual([]);
+    expect(store.getActiveId()).toBeNull();
+  });
+});
