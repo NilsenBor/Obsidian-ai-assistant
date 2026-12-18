@@ -1,5 +1,10 @@
 import type { App } from "obsidian";
-import type { ChatMessage, ChatSession, FileChange } from "../types";
+import type {
+  ChatMessage,
+  ChatReference,
+  ChatSession,
+  FileChange,
+} from "../types";
 
 const HISTORY_VERSION = 1;
 const STORAGE_KEY = "ai-assistant-chat-history";
@@ -52,6 +57,26 @@ function isFileChange(value: unknown): value is FileChange {
   );
 }
 
+function isChatReference(value: unknown): value is ChatReference {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+
+  const reference = value as Partial<ChatReference>;
+
+  return (
+    typeof reference.path === "string" &&
+    typeof reference.name === "string" &&
+    typeof reference.startLine === "number" &&
+    Number.isFinite(reference.startLine) &&
+    reference.startLine >= 1 &&
+    typeof reference.endLine === "number" &&
+    Number.isFinite(reference.endLine) &&
+    reference.endLine >= reference.startLine &&
+    typeof reference.text === "string"
+  );
+}
+
 function isChatMessage(value: unknown): value is ChatMessage {
   if (!value || typeof value !== "object") {
     return false;
@@ -65,6 +90,9 @@ function isChatMessage(value: unknown): value is ChatMessage {
     (message.images === undefined ||
       (Array.isArray(message.images) &&
         message.images.every((image) => typeof image === "string"))) &&
+    (message.references === undefined ||
+      (Array.isArray(message.references) &&
+        message.references.every(isChatReference))) &&
     (message.changes === undefined ||
       (Array.isArray(message.changes) &&
         message.changes.every(isFileChange)))
@@ -92,7 +120,7 @@ function isChatSession(value: unknown): value is ChatSession {
 
 function titleFromMessage(message: ChatMessage): string {
   const text = message.text.trim().replace(/\s+/g, " ");
-  const title = text || "Image";
+  const title = text || message.references?.[0]?.name || "Image";
 
   return title.length > 48 ? `${title.slice(0, 45)}…` : title;
 }

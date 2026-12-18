@@ -20,10 +20,19 @@ export interface FileChange {
   folders?: string[];
 }
 
+export interface ChatReference {
+  path: string;
+  name: string;
+  startLine: number;
+  endLine: number;
+  text: string;
+}
+
 export interface ChatMessage {
   role: "user" | "assistant";
   text: string;
   images?: string[];
+  references?: ChatReference[];
   changes?: FileChange[];
 }
 
