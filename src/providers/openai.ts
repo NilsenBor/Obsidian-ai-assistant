@@ -9,7 +9,7 @@ import {
   getBaseUrl,
   getProviderProfile,
   getSystemPrompt,
-  postJson,
+  postSse,
 } from "./shared";
 
 function openAiUserContent(
@@ -73,6 +73,8 @@ export async function requestOpenAi({
   messages,
   tools,
   activeFilePath,
+  signal,
+  onText,
 }: ChatRequest): Promise<ChatResponse> {
   const baseUrl = getBaseUrl(settings, "https://api.openai.com/v1");
   const url = baseUrl.endsWith("/chat/completions")
@@ -97,6 +99,7 @@ export async function requestOpenAi({
   const body: Record<string, unknown> = {
     model: getProviderProfile(settings).model.trim(),
     messages: apiMessages,
+    stream: true,
   };
 
   if (tools?.length) {
@@ -110,42 +113,79 @@ export async function requestOpenAi({
     }));
   }
 
-  const data = await postJson(url, headers, body);
-  const message = data?.choices?.[0]?.message;
-  const content = message?.content;
   let text = "";
+  const toolCallsByIndex = new Map<
+    number,
+    { id: string; name: string; arguments: string }
+  >();
 
-  if (typeof content === "string") {
-    text = content.trim();
-  } else if (Array.isArray(content)) {
-    text = content
-      .filter(
-        (part: any) =>
-          part?.type === "text" && typeof part.text === "string",
-      )
-      .map((part: any) => part.text)
-      .join("\n")
-      .trim();
-  }
+  await postSse(url, headers, body, settings, signal, (data) => {
+    if (data?.error) {
+      const message = data.error?.message ?? data.error;
 
-  const rawToolCalls = Array.isArray(message?.tool_calls)
-    ? message.tool_calls
-    : [];
-  const toolCalls: ToolCall[] = rawToolCalls
-    .map((call: any) => ({
-      id: typeof call?.id === "string" ? call.id : generateToolCallId(),
-      name:
-        typeof call?.function?.name === "string" ? call.function.name : "",
-      arguments:
-        typeof call?.function?.arguments === "string"
-          ? call.function.arguments
-          : JSON.stringify(call?.function?.arguments ?? {}),
+      throw new Error(
+        typeof message === "string"
+          ? message
+          : "The provider returned an error.",
+      );
+    }
+
+    const delta = data?.choices?.[0]?.delta;
+
+    if (!delta) {
+      return;
+    }
+
+    if (typeof delta.content === "string" && delta.content) {
+      text += delta.content;
+      onText?.(delta.content);
+    }
+
+    if (!Array.isArray(delta.tool_calls)) {
+      return;
+    }
+
+    for (const part of delta.tool_calls) {
+      if (!part || typeof part !== "object") {
+        continue;
+      }
+
+      const index = typeof part.index === "number" ? part.index : 0;
+      const existing = toolCallsByIndex.get(index) ?? {
+        id: "",
+        name: "",
+        arguments: "",
+      };
+
+      if (typeof part.id === "string" && part.id) {
+        existing.id = part.id;
+      }
+
+      if (typeof part.function?.name === "string" && part.function.name) {
+        existing.name += part.function.name;
+      }
+
+      if (typeof part.function?.arguments === "string") {
+        existing.arguments += part.function.arguments;
+      }
+
+      toolCallsByIndex.set(index, existing);
+    }
+  });
+
+  const toolCalls: ToolCall[] = [...toolCallsByIndex.entries()]
+    .sort(([left], [right]) => left - right)
+    .map(([, call]) => ({
+      id: call.id || generateToolCallId(),
+      name: call.name,
+      arguments: call.arguments || "{}",
     }))
-    .filter((call: ToolCall) => Boolean(call.name));
+    .filter((call) => Boolean(call.name));
+  const finalText = text.trim();
 
-  if (!text && !toolCalls.length) {
+  if (!finalText && !toolCalls.length) {
     throw new Error("The provider returned an empty response.");
   }
 
-  return { text, toolCalls };
+  return { text: finalText, toolCalls };
 }

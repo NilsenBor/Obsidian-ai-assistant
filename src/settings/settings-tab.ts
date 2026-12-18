@@ -116,6 +116,64 @@ export class AiAssistantSettingTab extends PluginSettingTab {
         });
       });
 
+    new Setting(containerEl).setName("Requests").setHeading();
+
+    new Setting(containerEl)
+      .setName("Request timeout (seconds)")
+      .setDesc("How long to wait for a provider response before timing out.")
+      .addText((text) => {
+        text.inputEl.type = "number";
+        text.inputEl.min = "1";
+        text.inputEl.step = "1";
+        text
+          .setValue(String(this.plugin.settings.requestTimeoutSeconds))
+          .onChange(async (value) => {
+            if (!value.trim()) {
+              return;
+            }
+
+            const timeout = Number(value);
+
+            if (!Number.isFinite(timeout)) {
+              return;
+            }
+
+            this.plugin.settings.requestTimeoutSeconds = Math.max(
+              1,
+              Math.round(timeout),
+            );
+            await this.plugin.saveSettings();
+          });
+      });
+
+    new Setting(containerEl)
+      .setName("Retries")
+      .setDesc("How many times to retry a failed request before giving up.")
+      .addText((text) => {
+        text.inputEl.type = "number";
+        text.inputEl.min = "0";
+        text.inputEl.step = "1";
+        text
+          .setValue(String(this.plugin.settings.requestRetries))
+          .onChange(async (value) => {
+            if (!value.trim()) {
+              return;
+            }
+
+            const retries = Number(value);
+
+            if (!Number.isFinite(retries)) {
+              return;
+            }
+
+            this.plugin.settings.requestRetries = Math.max(
+              0,
+              Math.round(retries),
+            );
+            await this.plugin.saveSettings();
+          });
+      });
+
     new Setting(containerEl).setName("Instructions").setHeading();
 
     new Setting(containerEl)

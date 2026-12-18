@@ -143,6 +143,18 @@ export default class AiAssistantPlugin extends Plugin {
         typeof data?.supportsImages === "boolean"
           ? data.supportsImages
           : defaults.supportsImages,
+      requestTimeoutSeconds:
+        typeof data?.requestTimeoutSeconds === "number" &&
+        Number.isFinite(data.requestTimeoutSeconds) &&
+        data.requestTimeoutSeconds > 0
+          ? Math.max(1, data.requestTimeoutSeconds)
+          : defaults.requestTimeoutSeconds,
+      requestRetries:
+        typeof data?.requestRetries === "number" &&
+        Number.isFinite(data.requestRetries) &&
+        data.requestRetries >= 0
+          ? Math.floor(data.requestRetries)
+          : defaults.requestRetries,
     };
 
     const legacySecret =
