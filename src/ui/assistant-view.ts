@@ -49,6 +49,14 @@ function getChangeKindLabel(kind: FileChangeKind): string | null {
       return "new folder";
     case "delete-folder":
       return "delete folder";
+    case "move-file":
+      return "move/rename";
+    case "move-folder":
+      return "move/rename folder";
+    case "duplicate-file":
+      return "duplicate";
+    case "duplicate-folder":
+      return "duplicate folder";
     default:
       return null;
   }
@@ -823,7 +831,9 @@ export class AssistantView extends ItemView {
 
       summary.createSpan({
         cls: "ai-assistant-change-path",
-        text: change.path,
+        text: change.fromPath
+          ? `${change.fromPath} → ${change.path}`
+          : change.path,
       });
 
       const kindLabel = getChangeKindLabel(kind);
@@ -835,7 +845,7 @@ export class AssistantView extends ItemView {
         });
       }
 
-      if (kind === "delete-folder") {
+      if (kind === "delete-folder" || kind === "duplicate-folder") {
         const fileCount = change.files?.length ?? 0;
 
         if (fileCount > 0) {
@@ -844,11 +854,15 @@ export class AssistantView extends ItemView {
           });
 
           stats.createSpan({
-            cls: "ai-assistant-change-stat removed",
+            cls: `ai-assistant-change-stat ${kind === "delete-folder" ? "removed" : "added"}`,
             text: `${fileCount} file${fileCount === 1 ? "" : "s"}`,
           });
         }
-      } else if (kind !== "create-folder") {
+      } else if (
+        kind !== "create-folder" &&
+        kind !== "move-file" &&
+        kind !== "move-folder"
+      ) {
         const stats = summary.createSpan({
           cls: "ai-assistant-change-stats",
         });

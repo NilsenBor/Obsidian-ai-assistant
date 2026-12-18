@@ -21,6 +21,13 @@ export function canApplyChange(change: FileChange): boolean {
     case "create-folder":
     case "delete-folder":
       return true;
+    case "move-file":
+    case "move-folder":
+      return change.fromPath !== undefined;
+    case "duplicate-file":
+      return change.after !== undefined;
+    case "duplicate-folder":
+      return true;
   }
 }
 
@@ -38,6 +45,13 @@ export function canUndoChange(change: FileChange): boolean {
       return change.before !== undefined;
     case "create-folder":
     case "delete-folder":
+      return true;
+    case "move-file":
+    case "move-folder":
+      return change.fromPath !== undefined;
+    case "duplicate-file":
+      return change.after !== undefined;
+    case "duplicate-folder":
       return true;
   }
 }
@@ -68,6 +82,18 @@ export async function applyFileChange(
         break;
       case "delete-folder":
         message = await applyDeleteFolder(app, change);
+        break;
+      case "move-file":
+        message = await applyMoveFile(app, change);
+        break;
+      case "move-folder":
+        message = await applyMoveFolder(app, change);
+        break;
+      case "duplicate-file":
+        message = await applyDuplicateFile(app, change);
+        break;
+      case "duplicate-folder":
+        message = await applyDuplicateFolder(app, change);
         break;
     }
 
@@ -107,6 +133,18 @@ export async function undoFileChange(
         break;
       case "delete-folder":
         message = await undoDeleteFolder(app, change);
+        break;
+      case "move-file":
+        message = await undoMoveFile(app, change);
+        break;
+      case "move-folder":
+        message = await undoMoveFolder(app, change);
+        break;
+      case "duplicate-file":
+        message = await undoDuplicateFile(app, change);
+        break;
+      case "duplicate-folder":
+        message = await undoDuplicateFolder(app, change);
         break;
     }
 
@@ -203,6 +241,111 @@ async function applyDeleteFolder(
 
   await app.vault.trash(existing, true);
   return `Deleted folder ${change.path}`;
+}
+
+async function applyMoveFile(
+  app: App,
+  change: FileChange,
+): Promise<string> {
+  const fromPath = change.fromPath;
+
+  if (!fromPath) {
+    throw new Error("This change is missing the source path.");
+  }
+
+  const source = app.vault.getAbstractFileByPath(fromPath);
+
+  if (!(source instanceof TFile)) {
+    throw new Error(`File not found: ${fromPath}`);
+  }
+
+  if (app.vault.getAbstractFileByPath(change.path)) {
+    throw new Error(`Destination already exists: ${change.path}`);
+  }
+
+  await ensureParentFolders(app, change.path);
+  await app.fileManager.renameFile(source, change.path);
+  return `Moved ${fromPath} -> ${change.path}`;
+}
+
+async function applyMoveFolder(
+  app: App,
+  change: FileChange,
+): Promise<string> {
+  const fromPath = change.fromPath;
+
+  if (!fromPath) {
+    throw new Error("This change is missing the source path.");
+  }
+
+  if (change.path.startsWith(`${fromPath}/`)) {
+    throw new Error("A folder cannot be moved into itself.");
+  }
+
+  const source = app.vault.getAbstractFileByPath(fromPath);
+
+  if (!(source instanceof TFolder)) {
+    throw new Error(`Folder not found: ${fromPath}`);
+  }
+
+  if (source.path === "/") {
+    throw new Error("The vault root cannot be moved.");
+  }
+
+  if (app.vault.getAbstractFileByPath(change.path)) {
+    throw new Error(`Destination already exists: ${change.path}`);
+  }
+
+  await ensureParentFolders(app, change.path);
+  await app.fileManager.renameFile(source, change.path);
+  return `Moved folder ${fromPath} -> ${change.path}`;
+}
+
+async function applyDuplicateFile(
+  app: App,
+  change: FileChange,
+): Promise<string> {
+  const content = change.after;
+
+  if (content === undefined) {
+    throw new Error("This change is missing its content.");
+  }
+
+  if (app.vault.getAbstractFileByPath(change.path)) {
+    throw new Error(`File or folder already exists: ${change.path}`);
+  }
+
+  await ensureParentFolders(app, change.path);
+  await app.vault.create(change.path, content);
+  return `Duplicated ${change.path}`;
+}
+
+async function applyDuplicateFolder(
+  app: App,
+  change: FileChange,
+): Promise<string> {
+  if (app.vault.getAbstractFileByPath(change.path)) {
+    throw new Error(`File or folder already exists: ${change.path}`);
+  }
+
+  const folders = [...(change.folders ?? [])].sort(
+    (left, right) => left.split("/").length - right.split("/").length,
+  );
+
+  for (const folder of folders) {
+    await ensureFolder(app, folder);
+  }
+
+  for (const file of change.files ?? []) {
+    if (app.vault.getAbstractFileByPath(file.path)) {
+      throw new Error(`File already exists: ${file.path}`);
+    }
+
+    await ensureParentFolders(app, file.path);
+    await app.vault.create(file.path, file.content);
+  }
+
+  return `Duplicated folder ${change.path}`;
 }
 
 async function undoEdit(app: App, change: FileChange): Promise<string> {
@@ -302,6 +445,95 @@ async function undoDeleteFolder(
   }
 
   return `Restored folder ${change.path}`;
+}
+
+async function undoMoveFile(
+  app: App,
+  change: FileChange,
+): Promise<string> {
+  const fromPath = change.fromPath;
+
+  if (!fromPath) {
+    throw new Error("This change is missing the source path.");
+  }
+
+  const destination = app.vault.getAbstractFileByPath(change.path);
+
+  if (!(destination instanceof TFile)) {
+    throw new Error(`File not found: ${change.path}`);
+  }
+
+  if (app.vault.getAbstractFileByPath(fromPath)) {
+    throw new Error(`Source path already exists: ${fromPath}`);
+  }
+
+  await ensureParentFolders(app, fromPath);
+  await app.fileManager.renameFile(destination, fromPath);
+  return `Moved back ${change.path} -> ${fromPath}`;
+}
+
+async function undoMoveFolder(
+  app: App,
+  change: FileChange,
+): Promise<string> {
+  const fromPath = change.fromPath;
+
+  if (!fromPath) {
+    throw new Error("This change is missing the source path.");
+  }
+
+  const destination = app.vault.getAbstractFileByPath(change.path);
+
+  if (!(destination instanceof TFolder)) {
+    throw new Error(`Folder not found: ${change.path}`);
+  }
+
+  if (app.vault.getAbstractFileByPath(fromPath)) {
+    throw new Error(`Source path already exists: ${fromPath}`);
+  }
+
+  await ensureParentFolders(app, fromPath);
+  await app.fileManager.renameFile(destination, fromPath);
+  return `Moved folder back ${change.path} -> ${fromPath}`;
+}
+
+async function undoDuplicateFile(
+  app: App,
+  change: FileChange,
+): Promise<string> {
+  const after = change.after;
+
+  if (after === undefined) {
+    throw new Error("This change is missing its content.");
+  }
+
+  const file = getFile(app, change.path);
+  const current = await app.vault.read(file);
+
+  if (current !== after) {
+    throw new Error(`The duplicate changed since it was created: ${change.path}`);
+  }
+
+  await app.vault.trash(file, true);
+  return `Removed duplicate ${change.path}`;
+}
+
+async function undoDuplicateFolder(
+  app: App,
+  change: FileChange,
+): Promise<string> {
+  const folder = app.vault.getAbstractFileByPath(change.path);
+
+  if (!(folder instanceof TFolder)) {
+    throw new Error(`Folder not found: ${change.path}`);
+  }
+
+  if (change.files !== undefined || change.folders !== undefined) {
+    await verifyFolderSnapshot(app, folder, change);
+  }
+
+  await app.vault.trash(folder, true);
+  return `Removed duplicated folder ${change.path}`;
 }
 
 function getFile(app: App, path: string): TFile {
