@@ -12,10 +12,12 @@ export function createTestVault(
   const files = new Map<string, string>(Object.entries(initialFiles));
   const fileObjects = new Map<string, TFile>();
   const folderObjects = new Map<string, TFolder>();
+  const root = new TFolder("/");
+  folderObjects.set("/", root);
 
   function getParentFolder(path: string): TFolder | undefined {
     const parent = parentPath(path);
-    return parent ? folderObjects.get(parent) : undefined;
+    return parent ? folderObjects.get(parent) : root;
   }
 
   function removeChild(path: string): void {
@@ -84,10 +86,19 @@ export function createTestVault(
 
   const app = {
     vault: {
+      getRoot() {
+        return root;
+      },
+      getFiles() {
+        return [...fileObjects.values()];
+      },
       getAbstractFileByPath(path: string) {
         return fileObjects.get(path) ?? folderObjects.get(path) ?? null;
       },
       async read(file: TFile) {
+        return files.get(file.path) ?? "";
+      },
+      async cachedRead(file: TFile) {
         return files.get(file.path) ?? "";
       },
       async readBinary(file: TFile) {

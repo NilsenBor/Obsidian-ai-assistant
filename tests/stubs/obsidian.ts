@@ -105,13 +105,16 @@ export function setIcon(): void {}
 
 export class TFile {
   path: string;
+  name: string;
+  basename: string;
   extension: string;
 
   constructor(path: string) {
     this.path = path;
-    const name = path.split("/").pop() ?? "";
-    const dot = name.lastIndexOf(".");
-    this.extension = dot === -1 ? "" : name.slice(dot + 1);
+    this.name = path.split("/").pop() ?? "";
+    const dot = this.name.lastIndexOf(".");
+    this.extension = dot === -1 ? "" : this.name.slice(dot + 1);
+    this.basename = dot === -1 ? this.name : this.name.slice(0, dot);
   }
 }
 

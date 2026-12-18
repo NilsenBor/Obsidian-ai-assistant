@@ -13,6 +13,7 @@ import {
   FILE_TOOLS,
   FileEditStaging,
 } from "./file-tools";
+import type { VaultIndex } from "./vault-index";
 
 const MAX_TOOL_STEPS = 10;
 
@@ -22,6 +23,7 @@ export interface FileAgentTurnOptions {
   apiKey: string;
   messages: ChatMessage[];
   activeFilePath?: string;
+  vaultIndex?: VaultIndex;
   signal?: AbortSignal;
   onText?: (delta: string) => void;
 }
@@ -97,7 +99,11 @@ export async function runFileAgentTurn(
       });
 
       for (const call of response.toolCalls) {
-        const result = await executeFileTool(call, staging);
+        const result = await executeFileTool(
+          call,
+          staging,
+          options.vaultIndex,
+        );
 
         providerMessages.push({
           role: "tool",

@@ -1,5 +1,6 @@
 import { Notice, Plugin, type Editor } from "obsidian";
 import { ChatHistoryStore } from "./history/chat-history-store";
+import { VaultIndex } from "./agent/vault-index";
 import { AiAssistantSettingTab } from "./settings/settings-tab";
 import {
   PROVIDER_TYPES,
@@ -26,10 +27,32 @@ export default class AiAssistantPlugin extends Plugin {
   history: ChatHistoryStore = new ChatHistoryStore(this.app, (message) => {
     new Notice(message);
   });
+  vaultIndex: VaultIndex = new VaultIndex(this.app);
 
   async onload(): Promise<void> {
     await this.loadSettings();
     this.addSettingTab(new AiAssistantSettingTab(this.app, this));
+
+    this.registerEvent(
+      this.app.vault.on("create", (file) => {
+        void this.vaultIndex.onFileChanged(file);
+      }),
+    );
+    this.registerEvent(
+      this.app.vault.on("modify", (file) => {
+        void this.vaultIndex.onFileChanged(file);
+      }),
+    );
+    this.registerEvent(
+      this.app.vault.on("delete", (file) => {
+        this.vaultIndex.onFileDeleted(file);
+      }),
+    );
+    this.registerEvent(
+      this.app.vault.on("rename", (file, oldPath) => {
+        void this.vaultIndex.onFileRenamed(file, oldPath);
+      }),
+    );
 
     this.registerView(
       ASSISTANT_VIEW_TYPE,

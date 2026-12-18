@@ -6,6 +6,7 @@ import {
   executeFileTool,
 } from "../src/agent/file-tools";
 import type { ToolCall } from "../src/types";
+import { VaultIndex } from "../src/agent/vault-index";
 import { createTestVault } from "./helpers/vault";
 
 function createApp(files: Record<string, string>) {
@@ -33,9 +34,11 @@ function call(name: string, args: unknown): ToolCall {
 }
 
 describe("file tools", () => {
-  it("exposes create and delete tools", () => {
+  it("exposes file tools", () => {
     expect(FILE_TOOLS.map((tool) => tool.name)).toEqual([
       "read_file",
+      "search_vault",
+      "list_files",
       "edit_file",
       "create_file",
       "create_folder",
@@ -282,5 +285,74 @@ describe("file tools", () => {
         staging,
       ),
     ).toContain("protected");
+  });
+
+  it("searches the vault without dumping file contents", async () => {
+    const { app } = createTestVault({
+      "Projects/Plan.md": "Project plan details and milestones.",
+      "Notes/Other.md": "Unrelated text.",
+    });
+    const staging = new FileEditStaging(app);
+    const index = new VaultIndex(app);
+
+    const result = await executeFileTool(
+      call("search_vault", { query: "project plan" }),
+      staging,
+      index,
+    );
+
+    expect(result).toContain("Found 1 match");
+    expect(result).toContain("Projects/Plan.md");
+    expect(result).toContain("Project plan details");
+    expect(result).not.toContain("Unrelated text");
+    expect(result.length).toBeLessThan(1000);
+  });
+
+  it("lists folder contents", async () => {
+    const { app } = createTestVault(
+      { "Notes/A.md": "A" },
+      ["Notes"],
+    );
+    const staging = new FileEditStaging(app);
+    const index = new VaultIndex(app);
+
+    const result = await executeFileTool(
+      call("list_files", { path: "Notes" }),
+      staging,
+      index,
+    );
+
+    expect(result).toContain("Folder Notes (1 item)");
+    expect(result).toContain("[file] A.md");
+  });
+
+  it("pages through large files", async () => {
+    const content = Array.from(
+      { length: 250 },
+      (_, index) => `line ${index + 1}`,
+    ).join("\n");
+    const { app } = createTestVault({ "Large.md": content });
+    const staging = new FileEditStaging(app);
+
+    const first = await executeFileTool(
+      call("read_file", { path: "Large.md" }),
+      staging,
+    );
+
+    expect(first).toContain("Lines 1-200 of 250");
+    expect(first).toContain("line 1");
+    expect(first).not.toContain("line 201");
+
+    const second = await executeFileTool(
+      call("read_file", {
+        path: "Large.md",
+        start_line: 201,
+        max_lines: 100,
+      }),
+      staging,
+    );
+
+    expect(second).toContain("Lines 201-250 of 250");
+    expect(second).toContain("line 250");
   });
 });
