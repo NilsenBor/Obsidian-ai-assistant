@@ -1,0 +1,134 @@
+import { describe, expect, it } from "vitest";
+import {
+  applyFileChange,
+  undoFileChange,
+} from "../src/agent/change-actions";
+import { createFileChange, createFolderChange } from "../src/agent/diff";
+import {
+  FileEditStaging,
+  executeFileTool,
+} from "../src/agent/file-tools";
+import { createTestVault } from "./helpers/vault";
+
+describe("file change actions", () => {
+  it("applies and undoes an edit with a conflict check", async () => {
+    const { app } = createTestVault({ "Notes/A.md": "old" });
+    const change = createFileChange("Notes/A.md", "old", "new");
+
+    const applied = await applyFileChange(app, change);
+    expect(applied.ok).toBe(true);
+    expect(change.status).toBe("accepted");
+    expect(await app.vault.read(app.vault.getAbstractFileByPath("Notes/A.md"))).toBe(
+      "new",
+    );
+
+    const undone = await undoFileChange(app, change);
+    expect(undone.ok).toBe(true);
+    expect(change.status).toBe("pending");
+    expect(await app.vault.read(app.vault.getAbstractFileByPath("Notes/A.md"))).toBe(
+      "old",
+    );
+
+    const file = app.vault.getAbstractFileByPath("Notes/A.md");
+    await app.vault.modify(file, "external change");
+    const conflict = await applyFileChange(app, change);
+    expect(conflict.ok).toBe(false);
+    expect(conflict.message).toContain("changed since this proposal");
+  });
+
+  it("creates and removes a file", async () => {
+    const { app, files } = createTestVault();
+    const change = createFileChange("New/Note.md", "", "Hello", "create");
+
+    const applied = await applyFileChange(app, change);
+    expect(applied.ok).toBe(true);
+    expect(files.get("New/Note.md")).toBe("Hello");
+
+    const undone = await undoFileChange(app, change);
+    expect(undone.ok).toBe(true);
+    expect(files.has("New/Note.md")).toBe(false);
+    expect(change.status).toBe("pending");
+  });
+
+  it("deletes and restores a file", async () => {
+    const { app, files } = createTestVault({ "Notes/A.md": "Old content" });
+    const change = createFileChange(
+      "Notes/A.md",
+      "Old content",
+      "",
+      "delete",
+    );
+
+    const applied = await applyFileChange(app, change);
+    expect(applied.ok).toBe(true);
+    expect(files.has("Notes/A.md")).toBe(false);
+
+    const undone = await undoFileChange(app, change);
+    expect(undone.ok).toBe(true);
+    expect(files.get("Notes/A.md")).toBe("Old content");
+    expect(change.status).toBe("pending");
+  });
+
+  it("creates and removes a folder", async () => {
+    const { app } = createTestVault();
+    const change = createFolderChange("Projects/New", "create-folder");
+
+    const applied = await applyFileChange(app, change);
+    expect(applied.ok).toBe(true);
+    expect(app.vault.getAbstractFileByPath("Projects/New")).not.toBeNull();
+
+    const undone = await undoFileChange(app, change);
+    expect(undone.ok).toBe(true);
+    expect(app.vault.getAbstractFileByPath("Projects/New")).toBeNull();
+    expect(change.status).toBe("pending");
+  });
+
+  it("deletes and restores a folder with its contents", async () => {
+    const { app, files } = createTestVault({
+      "Folder/A.md": "A",
+      "Folder/Sub/B.md": "B",
+    });
+    const staging = new FileEditStaging(app);
+    await executeFileTool(
+      {
+        id: "call-1",
+        name: "delete_folder",
+        arguments: JSON.stringify({ path: "Folder", recursive: true }),
+      },
+      staging,
+    );
+    const change = staging.getChanges()[0];
+
+    const applied = await applyFileChange(app, change);
+    expect(applied.ok).toBe(true);
+    expect(files.has("Folder/A.md")).toBe(false);
+    expect(app.vault.getAbstractFileByPath("Folder")).toBeNull();
+
+    const undone = await undoFileChange(app, change);
+    expect(undone.ok).toBe(true);
+    expect(files.get("Folder/A.md")).toBe("A");
+    expect(files.get("Folder/Sub/B.md")).toBe("B");
+    expect(app.vault.getAbstractFileByPath("Folder/Sub")).not.toBeNull();
+    expect(change.status).toBe("pending");
+  });
+
+  it("refuses to delete a folder that changed after the proposal", async () => {
+    const { app, files } = createTestVault({ "Folder/A.md": "A" });
+    const staging = new FileEditStaging(app);
+    await executeFileTool(
+      {
+        id: "call-1",
+        name: "delete_folder",
+        arguments: JSON.stringify({ path: "Folder", recursive: true }),
+      },
+      staging,
+    );
+    const change = staging.getChanges()[0];
+    files.set("Folder/A.md", "changed after proposal");
+
+    const result = await applyFileChange(app, change);
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("changed since this proposal");
+    expect(files.get("Folder/A.md")).toBe("changed after proposal");
+  });
+});

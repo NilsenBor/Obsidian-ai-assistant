@@ -1,0 +1,149 @@
+import { TFile, TFolder } from "obsidian";
+
+function parentPath(path: string): string {
+  const index = path.lastIndexOf("/");
+  return index === -1 ? "" : path.slice(0, index);
+}
+
+export function createTestVault(
+  initialFiles: Record<string, string> = {},
+  initialFolders: string[] = [],
+) {
+  const files = new Map<string, string>(Object.entries(initialFiles));
+  const fileObjects = new Map<string, TFile>();
+  const folderObjects = new Map<string, TFolder>();
+
+  function getParentFolder(path: string): TFolder | undefined {
+    const parent = parentPath(path);
+    return parent ? folderObjects.get(parent) : undefined;
+  }
+
+  function removeChild(path: string): void {
+    const parent = getParentFolder(path);
+    const fileName = path.split("/").pop();
+
+    if (!parent || !fileName) {
+      return;
+    }
+
+    parent.children = parent.children.filter(
+      (child) => child.path !== path && child.name !== fileName,
+    );
+  }
+
+  function ensureFolderChain(path: string): TFolder | undefined {
+    if (!path) {
+      return undefined;
+    }
+
+    const parts = path.split("/");
+    let current = "";
+    let folder: TFolder | undefined;
+
+    for (const part of parts) {
+      current = current ? `${current}/${part}` : part;
+      const existing = folderObjects.get(current);
+
+      if (existing) {
+        folder = existing;
+        continue;
+      }
+
+      const created = new TFolder(current);
+      folderObjects.set(current, created);
+      const parent = getParentFolder(current);
+
+      if (parent) {
+        parent.children.push(created);
+      }
+
+      folder = created;
+    }
+
+    return folder;
+  }
+
+  function addFile(path: string, content: string): TFile {
+    ensureFolderChain(parentPath(path));
+    const file = new TFile(path);
+    fileObjects.set(path, file);
+    files.set(path, content);
+    getParentFolder(path)?.children.push(file);
+    return file;
+  }
+
+  for (const folder of [...initialFolders].sort(
+    (left, right) => left.split("/").length - right.split("/").length,
+  )) {
+    ensureFolderChain(folder);
+  }
+
+  for (const [path, content] of files) {
+    addFile(path, content);
+  }
+
+  const app = {
+    vault: {
+      getAbstractFileByPath(path: string) {
+        return fileObjects.get(path) ?? folderObjects.get(path) ?? null;
+      },
+      async read(file: TFile) {
+        return files.get(file.path) ?? "";
+      },
+      async readBinary(file: TFile) {
+        return new TextEncoder().encode(files.get(file.path) ?? "").buffer;
+      },
+      async modify(file: TFile, content: string) {
+        files.set(file.path, content);
+      },
+      async create(path: string, content: string) {
+        if (fileObjects.has(path) || folderObjects.has(path)) {
+          throw new Error(`File or folder already exists: ${path}`);
+        }
+
+        return addFile(path, content);
+      },
+      async createFolder(path: string) {
+        if (fileObjects.has(path) || folderObjects.has(path)) {
+          throw new Error(`File or folder already exists: ${path}`);
+        }
+
+        ensureFolderChain(parentPath(path));
+        const folder = new TFolder(path);
+        folderObjects.set(path, folder);
+        getParentFolder(path)?.children.push(folder);
+        return folder;
+      },
+      async trash(file: TFile | TFolder) {
+        if (file instanceof TFile) {
+          files.delete(file.path);
+          fileObjects.delete(file.path);
+          removeChild(file.path);
+          return;
+        }
+
+        const prefix = `${file.path}/`;
+
+        for (const path of [...files.keys()]) {
+          if (path.startsWith(prefix)) {
+            files.delete(path);
+            fileObjects.delete(path);
+          }
+        }
+
+        for (const path of [...folderObjects.keys()]) {
+          if (path === file.path || path.startsWith(prefix)) {
+            folderObjects.delete(path);
+          }
+        }
+
+        removeChild(file.path);
+      },
+      async delete(file: TFile | TFolder) {
+        await this.trash(file);
+      },
+    },
+  };
+
+  return { app, files, fileObjects, folderObjects };
+}

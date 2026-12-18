@@ -3,6 +3,7 @@ import { TFile } from "obsidian";
 import { runFileAgentTurn } from "../src/agent/file-agent";
 import { createDefaultSettings } from "../src/types";
 import { DONE, openAiEvent, sseResponse, textResponse } from "./helpers";
+import { createTestVault } from "./helpers/vault";
 
 function createApp(files: Record<string, string>) {
   return {
@@ -123,5 +124,53 @@ describe("file agent", () => {
     expect(calls).toHaveLength(2);
     expect(calls[0].tools).toBeDefined();
     expect(calls[1].tools).toBeUndefined();
+  });
+
+  it("proposes file creation through the agent", async () => {
+    const { app } = createTestVault();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        sseResponse([
+          openAiEvent({
+            tool_calls: [
+              {
+                index: 0,
+                id: "call1",
+                type: "function",
+                function: {
+                  name: "create_file",
+                  arguments: JSON.stringify({
+                    path: "Projects/Plan.md",
+                    content: "Plan",
+                  }),
+                },
+              },
+            ],
+          }),
+          DONE,
+        ]),
+      )
+      .mockResolvedValueOnce(
+        sseResponse([openAiEvent({ content: "Proposed." }), DONE]),
+      );
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await runFileAgentTurn({
+      app,
+      settings: createDefaultSettings(),
+      apiKey: "test-key",
+      messages: [{ role: "user", text: "Create Projects/Plan.md" }],
+    });
+
+    expect(result.text).toBe("Proposed.");
+    expect(result.changes).toHaveLength(1);
+    expect(result.changes[0]).toMatchObject({
+      kind: "create",
+      path: "Projects/Plan.md",
+      after: "Plan",
+    });
+    expect(app.vault.getAbstractFileByPath("Projects/Plan.md")).toBeNull();
   });
 });
