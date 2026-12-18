@@ -115,6 +115,21 @@ export class TFile {
   }
 }
 
+export class TFolder {
+  path: string;
+  name: string;
+  children: Array<TFile | TFolder> = [];
+
+  constructor(path: string) {
+    this.path = path;
+    this.name = path.split("/").pop() ?? "";
+  }
+
+  isRoot(): boolean {
+    return this.path === "/";
+  }
+}
+
 export function normalizePath(path: string): string {
   return path
     .replace(/\\/g, "/")

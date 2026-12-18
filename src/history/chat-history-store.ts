@@ -26,11 +26,29 @@ function isFileChange(value: unknown): value is FileChange {
     Number.isFinite(change.additions) &&
     typeof change.deletions === "number" &&
     Number.isFinite(change.deletions) &&
+    (change.kind === undefined ||
+      change.kind === "edit" ||
+      change.kind === "create" ||
+      change.kind === "delete" ||
+      change.kind === "create-folder" ||
+      change.kind === "delete-folder") &&
     (change.status === "pending" ||
       change.status === "accepted" ||
       change.status === "rejected") &&
     (change.before === undefined || typeof change.before === "string") &&
-    (change.after === undefined || typeof change.after === "string")
+    (change.after === undefined || typeof change.after === "string") &&
+    (change.files === undefined ||
+      (Array.isArray(change.files) &&
+        change.files.every(
+          (file) =>
+            file &&
+            typeof file === "object" &&
+            typeof (file as { path?: unknown }).path === "string" &&
+            typeof (file as { content?: unknown }).content === "string",
+        ))) &&
+    (change.folders === undefined ||
+      (Array.isArray(change.folders) &&
+        change.folders.every((folder) => typeof folder === "string")))
   );
 }
 

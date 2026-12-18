@@ -122,6 +122,41 @@ describe("ChatHistoryStore", () => {
     expect(warnings).toHaveLength(1);
   });
 
+  it("persists folder deletion snapshots", () => {
+    const { app } = createStorageApp();
+    const store = new ChatHistoryStore(app);
+    const session = store.createSession();
+
+    store.appendMessage(session.id, {
+      role: "assistant",
+      text: "Delete folder",
+      changes: [
+        {
+          path: "Folder",
+          kind: "delete-folder",
+          diff: "@@ delete folder Folder\n- Folder/A.md\n",
+          additions: 0,
+          deletions: 1,
+          status: "pending",
+          files: [{ path: "Folder/A.md", content: "A" }],
+          folders: ["Folder"],
+        },
+      ],
+    });
+    store.flush();
+
+    const change = new ChatHistoryStore(app)
+      .getActiveSession()
+      ?.messages[0].changes?.[0];
+
+    expect(change?.kind).toBe("delete-folder");
+    expect(change?.files?.[0]).toEqual({
+      path: "Folder/A.md",
+      content: "A",
+    });
+    expect(change?.folders).toEqual(["Folder"]);
+  });
+
   it("ignores malformed stored history", () => {
     const { app, storage } = createStorageApp();
     storage["ai-assistant-chat-history"] = {

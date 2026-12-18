@@ -4,10 +4,15 @@ import {
   MarkdownRenderer,
   Notice,
   setIcon,
-  TFile,
   type WorkspaceLeaf,
 } from "obsidian";
 import type AiAssistantPlugin from "../main";
+import {
+  applyFileChange,
+  canApplyChange,
+  canUndoChange,
+  undoFileChange,
+} from "../agent/change-actions";
 import { runFileAgentTurn } from "../agent/file-agent";
 import { RequestCancelledError } from "../providers/shared";
 import {
@@ -15,9 +20,28 @@ import {
   getImageFilesFromDataTransfer,
   renderImagePreviews,
 } from "../utils/images";
-import type { ChatMessage, FileChange } from "../types";
+import type {
+  ChatMessage,
+  FileChange,
+  FileChangeKind,
+} from "../types";
 
 export const ASSISTANT_VIEW_TYPE = "ai-assistant-view";
+
+function getChangeKindLabel(kind: FileChangeKind): string | null {
+  switch (kind) {
+    case "create":
+      return "new file";
+    case "delete":
+      return "deleted";
+    case "create-folder":
+      return "new folder";
+    case "delete-folder":
+      return "delete folder";
+    default:
+      return null;
+  }
+}
 
 export class AssistantView extends ItemView {
   private plugin: AiAssistantPlugin;
@@ -532,7 +556,7 @@ export class AssistantView extends ItemView {
 
     header.createDiv({
       cls: "ai-assistant-changes-title",
-      text: "Changed files",
+      text: "Changes",
     });
 
     const pendingChanges = message.changes.filter(
@@ -574,23 +598,49 @@ export class AssistantView extends ItemView {
         cls: "ai-assistant-change-summary",
       });
 
+      const kind = change.kind ?? "edit";
+
       summary.createSpan({
         cls: "ai-assistant-change-path",
         text: change.path,
       });
 
-      const stats = summary.createSpan({
-        cls: "ai-assistant-change-stats",
-      });
+      const kindLabel = getChangeKindLabel(kind);
 
-      stats.createSpan({
-        cls: "ai-assistant-change-stat added",
-        text: `+${change.additions}`,
-      });
-      stats.createSpan({
-        cls: "ai-assistant-change-stat removed",
-        text: `-${change.deletions}`,
-      });
+      if (kindLabel) {
+        summary.createSpan({
+          cls: "ai-assistant-change-kind",
+          text: kindLabel,
+        });
+      }
+
+      if (kind === "delete-folder") {
+        const fileCount = change.files?.length ?? 0;
+
+        if (fileCount > 0) {
+          const stats = summary.createSpan({
+            cls: "ai-assistant-change-stats",
+          });
+
+          stats.createSpan({
+            cls: "ai-assistant-change-stat removed",
+            text: `${fileCount} file${fileCount === 1 ? "" : "s"}`,
+          });
+        }
+      } else if (kind !== "create-folder") {
+        const stats = summary.createSpan({
+          cls: "ai-assistant-change-stats",
+        });
+
+        stats.createSpan({
+          cls: "ai-assistant-change-stat added",
+          text: `+${change.additions}`,
+        });
+        stats.createSpan({
+          cls: "ai-assistant-change-stat removed",
+          text: `-${change.deletions}`,
+        });
+      }
 
       if (change.status !== "pending") {
         summary.createSpan({
@@ -599,17 +649,13 @@ export class AssistantView extends ItemView {
         });
       }
 
-      const body = details.createDiv({ cls: "ai-assistant-change-body" });
-      this.renderDiff(body, change.diff);
+      if (change.diff) {
+        const body = details.createDiv({ cls: "ai-assistant-change-body" });
+        this.renderDiff(body, change.diff);
+      }
 
-      const canReview =
-        change.status === "pending" &&
-        change.before !== undefined &&
-        change.after !== undefined;
-      const canUndo =
-        change.status === "accepted" &&
-        change.before !== undefined &&
-        change.after !== undefined;
+      const canReview = canApplyChange(change);
+      const canUndo = canUndoChange(change);
 
       if (canReview || canUndo) {
         const actions = details.createDiv({
@@ -677,54 +723,21 @@ export class AssistantView extends ItemView {
     }
   }
 
-  private async applyChange(change: FileChange): Promise<boolean> {
-    if (
-      change.status !== "pending" ||
-      change.before === undefined ||
-      change.after === undefined
-    ) {
-      return false;
-    }
-
-    const before = change.before;
-    const after = change.after;
-    const file = this.app.vault.getAbstractFileByPath(change.path);
-
-    if (!(file instanceof TFile)) {
-      new Notice(`File not found: ${change.path}`);
-      return false;
-    }
-
-    try {
-      const current = await this.app.vault.read(file);
-
-      if (current !== before) {
-        new Notice(`The file changed since this proposal: ${change.path}`);
-        return false;
-      }
-
-      await this.app.vault.modify(file, after);
-    } catch (error) {
-      new Notice(
-        error instanceof Error ? error.message : "Could not update the file.",
-      );
-      return false;
-    }
-
-    change.status = "accepted";
-    return true;
-  }
-
   private async acceptChange(change: FileChange): Promise<void> {
     if (this.busy) {
       return;
     }
 
-    if (await this.applyChange(change)) {
-      this.plugin.history.markDirty();
-      new Notice(`Updated ${change.path}`);
-      this.renderMessages();
+    const result = await applyFileChange(this.app, change);
+
+    if (!result.ok) {
+      new Notice(result.message);
+      return;
     }
+
+    this.plugin.history.markDirty();
+    new Notice(result.message);
+    this.renderMessages();
   }
 
   private async acceptAllChanges(message: ChatMessage): Promise<void> {
@@ -740,16 +753,25 @@ export class AssistantView extends ItemView {
     }
 
     let applied = 0;
+    let firstError: string | null = null;
 
     for (const change of pending) {
-      if (await this.applyChange(change)) {
+      const result = await applyFileChange(this.app, change);
+
+      if (result.ok) {
         applied += 1;
+      } else if (!firstError) {
+        firstError = result.message;
       }
     }
 
     if (applied) {
       this.plugin.history.markDirty();
-      new Notice(`Updated ${applied} file${applied === 1 ? "" : "s"}.`);
+      new Notice(`Applied ${applied} change${applied === 1 ? "" : "s"}.`);
+    }
+
+    if (firstError) {
+      new Notice(firstError);
     }
 
     this.renderMessages();
@@ -763,6 +785,8 @@ export class AssistantView extends ItemView {
     change.status = "rejected";
     delete change.before;
     delete change.after;
+    delete change.files;
+    delete change.folders;
     this.plugin.history.markDirty();
     this.renderMessages();
   }
@@ -783,6 +807,8 @@ export class AssistantView extends ItemView {
       change.status = "rejected";
       delete change.before;
       delete change.after;
+      delete change.files;
+      delete change.folders;
     }
 
     this.plugin.history.markDirty();
@@ -794,42 +820,15 @@ export class AssistantView extends ItemView {
       return;
     }
 
-    if (
-      change.status !== "accepted" ||
-      change.before === undefined ||
-      change.after === undefined
-    ) {
+    const result = await undoFileChange(this.app, change);
+
+    if (!result.ok) {
+      new Notice(result.message);
       return;
     }
 
-    const before = change.before;
-    const after = change.after;
-    const file = this.app.vault.getAbstractFileByPath(change.path);
-
-    if (!(file instanceof TFile)) {
-      new Notice(`File not found: ${change.path}`);
-      return;
-    }
-
-    try {
-      const current = await this.app.vault.read(file);
-
-      if (current !== after) {
-        new Notice(`The file changed since this was applied: ${change.path}`);
-        return;
-      }
-
-      await this.app.vault.modify(file, before);
-    } catch (error) {
-      new Notice(
-        error instanceof Error ? error.message : "Could not revert the file.",
-      );
-      return;
-    }
-
-    change.status = "pending";
     this.plugin.history.markDirty();
-    new Notice(`Reverted ${change.path}`);
+    new Notice(result.message);
     this.renderMessages();
   }
 
