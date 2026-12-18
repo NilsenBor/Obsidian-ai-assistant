@@ -1,42 +1,26 @@
-import { normalizePath, TFile, TFolder, type App } from "obsidian";
+import { TFile, TFolder, type App } from "obsidian";
 import type { FileChange, ToolCall, ToolDefinition } from "../types";
 import { createFileChange, createFolderChange } from "./diff";
+import {
+  getFilePath,
+  getParentPath,
+  isBinaryPath,
+  isProtectedPath,
+} from "./paths";
+import type {
+  VaultIndex,
+  VaultListResponse,
+  VaultSearchResponse,
+} from "./vault-index";
 
-const BINARY_EXTENSIONS = new Set([
-  "png",
-  "jpg",
-  "jpeg",
-  "gif",
-  "webp",
-  "bmp",
-  "ico",
-  "pdf",
-  "mp3",
-  "wav",
-  "ogg",
-  "flac",
-  "m4a",
-  "mp4",
-  "mov",
-  "mkv",
-  "webm",
-  "zip",
-  "rar",
-  "7z",
-  "tar",
-  "gz",
-  "docx",
-  "xlsx",
-  "pptx",
-]);
-
-const PROTECTED_PREFIXES = [".obsidian", ".git", ".trash"];
+const DEFAULT_READ_LINES = 200;
+const MAX_READ_LINES = 1000;
 
 export const FILE_TOOLS: ToolDefinition[] = [
   {
     name: "read_file",
     description:
-      "Read a text file from the Obsidian vault. Paths are relative to the vault root, for example 'Notes/My note.md'.",
+      "Read a text file from the Obsidian vault. Paths are relative to the vault root. Returns at most 200 lines by default; use start_line and max_lines to page through large files.",
     parameters: {
       type: "object",
       properties: {
@@ -44,8 +28,59 @@ export const FILE_TOOLS: ToolDefinition[] = [
           type: "string",
           description: "Vault-relative path to the file.",
         },
+        start_line: {
+          type: "integer",
+          description: "1-based first line to return. Defaults to 1.",
+        },
+        max_lines: {
+          type: "integer",
+          description:
+            "Maximum number of lines to return. Defaults to 200, maximum 1000.",
+        },
       },
       required: ["path"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "search_vault",
+    description:
+      "Search the vault's text files by path and content. Returns a few relevant paths with short snippets. Use this to locate files before reading them; do not try to read the whole vault.",
+    parameters: {
+      type: "object",
+      properties: {
+        query: {
+          type: "string",
+          description: "Words or phrase to search for.",
+        },
+        limit: {
+          type: "integer",
+          description:
+            "Maximum number of results. Defaults to 8, maximum 20.",
+        },
+      },
+      required: ["query"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_files",
+    description:
+      "List files and folders in a vault folder. Omit path to list the vault root. Use this to navigate before reading files.",
+    parameters: {
+      type: "object",
+      properties: {
+        path: {
+          type: "string",
+          description:
+            "Vault-relative folder path. Omit to list the vault root.",
+        },
+        limit: {
+          type: "integer",
+          description:
+            "Maximum number of entries. Defaults to 100, maximum 500.",
+        },
+      },
       additionalProperties: false,
     },
   },
@@ -565,6 +600,7 @@ export class FileEditStaging {
 export async function executeFileTool(
   call: ToolCall,
   staging: FileEditStaging,
+  vaultIndex?: VaultIndex,
 ): Promise<string> {
   let args: Record<string, unknown>;
 
@@ -578,6 +614,63 @@ export async function executeFileTool(
     args = parsed as Record<string, unknown>;
   } catch {
     return "Error: tool arguments must be valid JSON.";
+  }
+
+  if (call.name === "search_vault") {
+    if (!vaultIndex) {
+      return "Error: the vault index is not available.";
+    }
+
+    const query = typeof args.query === "string" ? args.query.trim() : "";
+
+    if (query.length < 2) {
+      return "Error: query must contain at least 2 characters.";
+    }
+
+    const limit = typeof args.limit === "number" ? args.limit : undefined;
+
+    try {
+      return formatSearchResponse(
+        query,
+        await vaultIndex.search(query, limit),
+      );
+    } catch (error) {
+      return `Error: ${error instanceof Error ? error.message : String(error)}`;
+    }
+  }
+
+  if (call.name === "list_files") {
+    if (!vaultIndex) {
+      return "Error: the vault index is not available.";
+    }
+
+    let folderPath = "";
+
+    if (
+      args.path !== undefined &&
+      args.path !== null &&
+      !(typeof args.path === "string" && !args.path.trim())
+    ) {
+      const parsedPath = getFilePath(args.path);
+
+      if (!parsedPath) {
+        return "Error: invalid folder path. Use a vault-relative path without '..'.";
+      }
+
+      if (isProtectedPath(parsedPath)) {
+        return `Error: ${parsedPath} is a protected system path.`;
+      }
+
+      folderPath = parsedPath;
+    }
+
+    const limit = typeof args.limit === "number" ? args.limit : undefined;
+
+    try {
+      return formatListResponse(vaultIndex.listFolder(folderPath, limit));
+    } catch (error) {
+      return `Error: ${error instanceof Error ? error.message : String(error)}`;
+    }
   }
 
   const path = getFilePath(args.path);
@@ -602,7 +695,11 @@ export async function executeFileTool(
         return `Error: file not found: ${path}`;
       }
 
-      return result.content;
+      return sliceFileContent(
+        result.content,
+        args.start_line,
+        args.max_lines,
+      );
     }
 
     const oldString =
@@ -683,50 +780,87 @@ export async function executeFileTool(
   return `Error: unknown tool: ${call.name}`;
 }
 
-function getFilePath(value: unknown): string | null {
-  if (typeof value !== "string") {
-    return null;
+function formatSearchResponse(
+  query: string,
+  response: VaultSearchResponse,
+): string {
+  if (!response.results.length) {
+    return `No matches for "${query}" in indexed text files.`;
   }
 
-  const raw = value.trim().replace(/\\/g, "/");
+  const lines = [
+    `Found ${response.total} match${response.total === 1 ? "" : "es"}; showing ${response.results.length}.`,
+  ];
 
-  if (!raw || raw.length > 1024) {
-    return null;
-  }
+  response.results.forEach((result, index) => {
+    lines.push(`${index + 1}. ${result.path}`);
 
-  if (raw.startsWith("/") || /^[A-Za-z]:\//.test(raw)) {
-    return null;
-  }
+    if (result.snippet) {
+      lines.push(`   ${result.snippet}`);
+    }
+  });
 
-  const parts = raw.split("/");
-
-  if (parts.some((part) => !part || part === "." || part === "..")) {
-    return null;
-  }
-
-  return normalizePath(raw);
+  lines.push("Use read_file with a path to inspect a file.");
+  return lines.join("\n");
 }
 
-function getParentPath(path: string): string {
-  const index = path.lastIndexOf("/");
-  return index === -1 ? "" : path.slice(0, index);
-}
+function formatListResponse(response: VaultListResponse): string {
+  const lines = [
+    `Folder ${response.folderPath === "/" ? "/" : response.folderPath} (${response.total} item${response.total === 1 ? "" : "s"})`,
+  ];
 
-function isBinaryPath(path: string): boolean {
-  const fileName = path.split("/").pop() ?? "";
-  const dot = fileName.lastIndexOf(".");
-
-  if (dot === -1) {
-    return false;
+  if (!response.entries.length) {
+    lines.push("(empty)");
+    return lines.join("\n");
   }
 
-  return BINARY_EXTENSIONS.has(fileName.slice(dot + 1).toLowerCase());
+  for (const entry of response.entries) {
+    lines.push(
+      entry.isFolder ? `[dir] ${entry.name}/` : `[file] ${entry.name}`,
+    );
+  }
+
+  if (response.total > response.entries.length) {
+    lines.push(
+      `... showing ${response.entries.length} of ${response.total} items`,
+    );
+  }
+
+  return lines.join("\n");
 }
 
-function isProtectedPath(path: string): boolean {
-  const lower = path.toLowerCase();
+function sliceFileContent(
+  content: string,
+  startValue: unknown,
+  maxValue: unknown,
+): string {
+  const lines = content.split("\n");
+  const startLine =
+    typeof startValue === "number" && Number.isFinite(startValue)
+      ? Math.max(1, Math.floor(startValue))
+      : 1;
+  const maxLines =
+    typeof maxValue === "number" && Number.isFinite(maxValue)
+      ? Math.min(MAX_READ_LINES, Math.max(1, Math.floor(maxValue)))
+      : DEFAULT_READ_LINES;
 
-  return PROTECTED_PREFIXES.some(
-    (prefix) => lower === prefix || lower.startsWith(`${prefix}/`),
-  );
+  if (startLine === 1 && lines.length <= maxLines) {
+    return content;
+  }
+
+  const startIndex = startLine - 1;
+
+  if (startIndex >= lines.length) {
+    return `[Start line ${startLine} is beyond the end of the file (${lines.length} lines).]`;
+  }
+
+  const endIndex = Math.min(lines.length, startIndex + maxLines);
+  const selected = lines.slice(startIndex, endIndex).join("\n");
+  const header = `[Lines ${startLine}-${endIndex} of ${lines.length}]\n`;
+  const footer =
+    endIndex < lines.length
+      ? `\n\n[Truncated. Use read_file with start_line=${endIndex + 1} to continue.]`
+      : "";
+
+  return `${header}${selected}${footer}`;
 }
