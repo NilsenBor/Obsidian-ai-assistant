@@ -2,8 +2,10 @@ import {
   Component,
   ItemView,
   MarkdownRenderer,
+  MarkdownView,
   Notice,
   setIcon,
+  TFile,
   type WorkspaceLeaf,
 } from "obsidian";
 import type AiAssistantPlugin from "../main";
@@ -20,8 +22,13 @@ import {
   getImageFilesFromDataTransfer,
   renderImagePreviews,
 } from "../utils/images";
+import {
+  createReferenceFromEditor,
+  formatReferenceLines,
+} from "../utils/chat-reference";
 import type {
   ChatMessage,
+  ChatReference,
   FileChange,
   FileChangeKind,
 } from "../types";
@@ -47,6 +54,7 @@ export class AssistantView extends ItemView {
   private plugin: AiAssistantPlugin;
   private markdownComponents: Component[] = [];
   private pendingImages: string[] = [];
+  private pendingReferences: ChatReference[] = [];
   private busy = false;
   private abortController: AbortController | null = null;
   private streamingText = "";
@@ -56,6 +64,7 @@ export class AssistantView extends ItemView {
   private newChatButtonEl: HTMLButtonElement | null = null;
   private deleteButtonEl: HTMLButtonElement | null = null;
   private messagesEl: HTMLElement | null = null;
+  private referencesEl: HTMLElement | null = null;
   private attachmentsEl: HTMLElement | null = null;
   private inputEl: HTMLTextAreaElement | null = null;
   private sendButtonEl: HTMLButtonElement | null = null;
@@ -94,6 +103,7 @@ export class AssistantView extends ItemView {
       this.plugin.history.setActive(chatSelect.value || null);
       this.errorMessage = null;
       this.pendingImages = [];
+      this.pendingReferences = [];
 
       if (this.inputEl) {
         this.inputEl.value = "";
@@ -102,6 +112,7 @@ export class AssistantView extends ItemView {
       this.renderChatSelect();
       this.renderMessages();
       this.renderAttachments();
+      this.renderPendingReferences();
     });
 
     const newChatButton = header.createEl("button", {
@@ -136,16 +147,22 @@ export class AssistantView extends ItemView {
     this.messagesEl = messages;
 
     const composer = root.createDiv({ cls: "ai-assistant-composer" });
+
+    const references = composer.createDiv({ cls: "ai-assistant-references" });
+    this.referencesEl = references;
+
     const attachments = composer.createDiv({
       cls: "ai-assistant-attachments",
     });
     this.attachmentsEl = attachments;
 
-    const input = composer.createEl("textarea", {
+    const inputShell = composer.createDiv({ cls: "ai-assistant-input-shell" });
+    const input = inputShell.createEl("textarea", {
       cls: "ai-assistant-input",
       attr: {
         rows: "3",
-        placeholder: "Ask anything…",
+        placeholder:
+          "Ask anything… Paste copied file text to attach context",
       },
     });
     this.inputEl = input;
@@ -160,15 +177,32 @@ export class AssistantView extends ItemView {
     input.addEventListener("paste", (event) => {
       const files = getImageFilesFromDataTransfer(event.clipboardData);
 
-      if (!files.length) {
+      if (files.length) {
+        event.preventDefault();
+        void this.addImageFiles(files);
+        return;
+      }
+
+      const text = event.clipboardData?.getData("text/plain") ?? "";
+
+      if (!text) {
+        return;
+      }
+
+      const reference = this.findReferenceForPastedText(text);
+
+      if (!reference) {
         return;
       }
 
       event.preventDefault();
-      void this.addImageFiles(files);
+      this.pendingReferences.push(reference);
+      this.renderPendingReferences();
     });
 
-    const actions = composer.createDiv({ cls: "ai-assistant-actions" });
+    const actions = inputShell.createDiv({
+      cls: "ai-assistant-input-actions",
+    });
 
     const attachButton = actions.createEl("button", {
       cls: "clickable-icon ai-assistant-icon-button",
@@ -245,11 +279,14 @@ export class AssistantView extends ItemView {
     this.renderChatSelect();
     this.renderMessages();
     this.renderAttachments();
+    this.renderPendingReferences();
   }
 
   async onClose(): Promise<void> {
     this.abortController?.abort();
     this.abortController = null;
+    this.pendingImages = [];
+    this.pendingReferences = [];
     this.clearStreaming();
     this.unloadMarkdownComponents();
     await super.onClose();
@@ -271,6 +308,7 @@ export class AssistantView extends ItemView {
     this.plugin.history.setActive(null);
     this.errorMessage = null;
     this.pendingImages = [];
+    this.pendingReferences = [];
 
     if (this.inputEl) {
       this.inputEl.value = "";
@@ -279,6 +317,7 @@ export class AssistantView extends ItemView {
     this.renderChatSelect();
     this.renderMessages();
     this.renderAttachments();
+    this.renderPendingReferences();
   }
 
   private deleteCurrentChat(): void {
@@ -299,6 +338,7 @@ export class AssistantView extends ItemView {
     this.plugin.history.deleteSession(session.id);
     this.errorMessage = null;
     this.pendingImages = [];
+    this.pendingReferences = [];
 
     if (this.inputEl) {
       this.inputEl.value = "";
@@ -307,6 +347,7 @@ export class AssistantView extends ItemView {
     this.renderChatSelect();
     this.renderMessages();
     this.renderAttachments();
+    this.renderPendingReferences();
   }
 
   private renderChatSelect(): void {
@@ -362,6 +403,151 @@ export class AssistantView extends ItemView {
     });
   }
 
+  private renderPendingReferences(): void {
+    if (!this.referencesEl) {
+      return;
+    }
+
+    this.referencesEl.empty();
+
+    if (!this.pendingReferences.length) {
+      return;
+    }
+
+    this.renderReferenceChips(
+      this.referencesEl,
+      this.pendingReferences,
+      (index) => {
+        this.pendingReferences.splice(index, 1);
+        this.renderPendingReferences();
+      },
+    );
+  }
+
+  private renderReferenceChips(
+    container: HTMLElement,
+    references: ChatReference[],
+    onRemove?: (index: number) => void,
+  ): void {
+    references.forEach((reference, index) => {
+      const chip = container.createDiv({
+        cls: "ai-assistant-reference-chip",
+      });
+      const open = chip.createEl("button", {
+        cls: "ai-assistant-reference-open",
+        attr: {
+          type: "button",
+          title: reference.path,
+        },
+      });
+      const icon = open.createSpan({
+        cls: "ai-assistant-reference-icon",
+      });
+
+      setIcon(icon, "file-text");
+      open.createSpan({
+        text: `${reference.name}:${formatReferenceLines(reference)}`,
+      });
+      open.addEventListener("click", () => {
+        void this.openReference(reference);
+      });
+
+      if (onRemove) {
+        const remove = chip.createEl("button", {
+          cls: "clickable-icon ai-assistant-reference-remove",
+          attr: {
+            type: "button",
+            "aria-label": "Remove context",
+            title: "Remove context",
+          },
+        });
+
+        setIcon(remove, "x");
+        remove.addEventListener("click", (event) => {
+          event.stopPropagation();
+          onRemove(index);
+        });
+      }
+    });
+  }
+
+  private findReferenceForPastedText(text: string): ChatReference | null {
+    if (!text.trim()) {
+      return null;
+    }
+
+    for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
+      const view = leaf.view;
+
+      if (!(view instanceof MarkdownView) || !view.file) {
+        continue;
+      }
+
+      const reference = createReferenceFromEditor(
+        view.file,
+        view.editor,
+        text,
+      );
+
+      if (reference) {
+        return reference;
+      }
+    }
+
+    return null;
+  }
+
+  private async openReference(reference: ChatReference): Promise<void> {
+    const file = this.app.vault.getAbstractFileByPath(reference.path);
+
+    if (!(file instanceof TFile)) {
+      new Notice(`File not found: ${reference.path}`);
+      return;
+    }
+
+    try {
+      const existing = this.app.workspace
+        .getLeavesOfType("markdown")
+        .find(
+          (leaf) =>
+            leaf.view instanceof MarkdownView &&
+            leaf.view.file?.path === reference.path,
+        );
+      const leaf = existing ?? this.app.workspace.getLeaf("tab");
+
+      await leaf.openFile(file, {
+        active: true,
+        eState: { line: Math.max(0, reference.startLine - 1) },
+      });
+      await this.app.workspace.revealLeaf(leaf);
+
+      if (leaf.view instanceof MarkdownView) {
+        const editor = leaf.view.editor;
+        const lineCount = editor.lineCount();
+
+        if (lineCount > 0) {
+          const start = Math.min(
+            Math.max(0, reference.startLine - 1),
+            lineCount - 1,
+          );
+          const end = Math.min(
+            Math.max(start, reference.endLine - 1),
+            lineCount - 1,
+          );
+          const from = { line: start, ch: 0 };
+          const to = { line: end, ch: editor.getLine(end).length };
+
+          editor.setSelection(from, to);
+          editor.scrollIntoView({ from, to }, true);
+        }
+      }
+    } catch (error) {
+      new Notice(
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  }
+
   private renderMessages(): void {
     if (!this.messagesEl) {
       return;
@@ -377,6 +563,14 @@ export class AssistantView extends ItemView {
       const bubble = this.messagesEl.createDiv({
         cls: `ai-assistant-message ${message.role}`,
       });
+
+      if (message.references?.length) {
+        const references = bubble.createDiv({
+          cls: "ai-assistant-message-references",
+        });
+
+        this.renderReferenceChips(references, message.references);
+      }
 
       if (message.images?.length) {
         const images = bubble.createDiv({
@@ -448,9 +642,10 @@ export class AssistantView extends ItemView {
 
     const text = this.inputEl.value.trim();
     const images = [...this.pendingImages];
+    const references = [...this.pendingReferences];
 
-    if (!text && !images.length) {
-      new Notice("Write a prompt or attach an image.");
+    if (!text && !images.length && !references.length) {
+      new Notice("Write a prompt, attach an image, or paste file context.");
       return;
     }
 
@@ -469,12 +664,14 @@ export class AssistantView extends ItemView {
       role: "user",
       text,
       images: images.length ? images : undefined,
+      references: references.length ? references : undefined,
     };
 
     this.plugin.history.appendMessage(session.id, userMessage);
 
     this.inputEl.value = "";
     this.pendingImages = [];
+    this.pendingReferences = [];
     this.errorMessage = null;
     this.busy = true;
     this.abortController = new AbortController();
@@ -484,6 +681,7 @@ export class AssistantView extends ItemView {
     this.renderChatSelect();
     this.renderMessages();
     this.renderAttachments();
+    this.renderPendingReferences();
 
     try {
       const result = await runFileAgentTurn({

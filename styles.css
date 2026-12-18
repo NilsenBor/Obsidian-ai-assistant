@@ -151,20 +151,113 @@
   border-top: 1px solid var(--background-modifier-border);
 }
 
+.ai-assistant-input-shell {
+  position: relative;
+}
+
 .ai-assistant-input {
   width: 100%;
-  min-height: 70px;
-  resize: vertical;
+  min-height: 90px;
+  padding-bottom: 44px;
+  resize: none;
   box-sizing: border-box;
   font-family: inherit;
 }
 
-.ai-assistant-actions,
+.ai-assistant-input-actions {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.ai-assistant-input-actions > * {
+  pointer-events: auto;
+}
+
 .ai-assistant-modal-controls {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.ai-assistant-references,
+.ai-assistant-message-references {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ai-assistant-references:empty {
+  display: none;
+}
+
+.ai-assistant-message-references {
+  margin-bottom: 6px;
+}
+
+.ai-assistant-reference-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 6px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 999px;
+  background: var(--background-secondary);
+  color: var(--text-normal);
+  font-size: var(--font-ui-smaller);
+}
+
+.ai-assistant-reference-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font-size: inherit;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-assistant-reference-open:hover {
+  color: var(--text-accent);
+}
+
+.ai-assistant-reference-open > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-assistant-reference-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.ai-assistant-reference-remove {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  flex: 0 0 auto;
+}
+
+.ai-assistant-message.user .ai-assistant-reference-chip {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.25);
+  color: inherit;
 }
 
 .ai-assistant-send-button {
