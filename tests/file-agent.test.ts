@@ -1,0 +1,127 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { TFile } from "obsidian";
+import { runFileAgentTurn } from "../src/agent/file-agent";
+import { createDefaultSettings } from "../src/types";
+import { DONE, openAiEvent, sseResponse, textResponse } from "./helpers";
+
+function createApp(files: Record<string, string>) {
+  return {
+    vault: {
+      getAbstractFileByPath(path: string) {
+        return path in files ? new TFile(path) : null;
+      },
+      async read(file: TFile) {
+        return files[file.path];
+      },
+      async modify(file: TFile, content: string) {
+        files[file.path] = content;
+      },
+    },
+  } as any;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("file agent", () => {
+  it("streams tool calls and stages proposed changes", async () => {
+    const files = {
+      "Notes/A.md": "Hello world\nSecond line",
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        sseResponse([
+          openAiEvent({
+            tool_calls: [
+              {
+                index: 0,
+                id: "call1",
+                type: "function",
+                function: {
+                  name: "read_file",
+                  arguments: '{"path":"Notes/A.md"}',
+                },
+              },
+              {
+                index: 1,
+                id: "call2",
+                type: "function",
+                function: {
+                  name: "edit_file",
+                  arguments:
+                    '{"path":"Notes/A.md","old_string":"world","new_string":"agent"}',
+                },
+              },
+            ],
+          }),
+          DONE,
+        ]),
+      )
+      .mockResolvedValueOnce(
+        sseResponse([
+          openAiEvent({ content: "Proposed " }),
+          openAiEvent({ content: "one edit." }),
+          DONE,
+        ]),
+      );
+    const deltas: string[] = [];
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await runFileAgentTurn({
+      app: createApp(files),
+      settings: createDefaultSettings(),
+      apiKey: "test-key",
+      messages: [{ role: "user", text: "Change world to agent" }],
+      activeFilePath: "Notes/A.md",
+      onText: (delta) => deltas.push(delta),
+    });
+
+    expect(result.text).toBe("Proposed one edit.");
+    expect(deltas).toEqual(["Proposed ", "one edit."]);
+    expect(result.changes).toHaveLength(1);
+    expect(result.changes[0]).toMatchObject({
+      path: "Notes/A.md",
+      status: "pending",
+      additions: 1,
+      deletions: 1,
+    });
+    expect(files["Notes/A.md"]).toBe("Hello world\nSecond line");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("falls back to plain chat when tools are not supported", async () => {
+    const files = {};
+    const calls: any[] = [];
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      calls.push(body);
+
+      if (body.tools) {
+        return textResponse("tools are not supported", 400);
+      }
+
+      return sseResponse([
+        openAiEvent({ content: "Plain answer" }),
+        DONE,
+      ]);
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await runFileAgentTurn({
+      app: createApp(files),
+      settings: createDefaultSettings(),
+      apiKey: "test-key",
+      messages: [{ role: "user", text: "Hello" }],
+    });
+
+    expect(result.text).toBe("Plain answer");
+    expect(result.changes).toEqual([]);
+    expect(calls).toHaveLength(2);
+    expect(calls[0].tools).toBeDefined();
+    expect(calls[1].tools).toBeUndefined();
+  });
+});
