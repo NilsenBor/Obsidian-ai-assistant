@@ -492,6 +492,7 @@ export class AssistantView extends ItemView {
         apiKey: this.plugin.getApiKey(),
         messages: session.messages,
         activeFilePath: this.app.workspace.getActiveFile()?.path,
+        vaultIndex: this.plugin.vaultIndex,
         signal,
         onText: (delta) => {
           this.appendStreamingText(delta);
