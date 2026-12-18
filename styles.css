@@ -325,6 +325,23 @@
   gap: 6px;
 }
 
+.ai-assistant-changes-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ai-assistant-changes-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ai-assistant-changes-actions button {
+  cursor: pointer;
+}
+
 .ai-assistant-changes-title {
   font-weight: 600;
   font-size: var(--font-ui-small);

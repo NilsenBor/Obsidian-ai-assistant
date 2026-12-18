@@ -477,10 +477,40 @@ export class AssistantView extends ItemView {
     }
 
     const container = bubble.createDiv({ cls: "ai-assistant-changes" });
-    container.createDiv({
+    const header = container.createDiv({
+      cls: "ai-assistant-changes-header",
+    });
+
+    header.createDiv({
       cls: "ai-assistant-changes-title",
       text: "Changed files",
     });
+
+    const pendingChanges = message.changes.filter(
+      (change) => change.status === "pending",
+    );
+
+    if (pendingChanges.length) {
+      const bulkActions = header.createDiv({
+        cls: "ai-assistant-changes-actions",
+      });
+      const acceptAll = bulkActions.createEl("button", {
+        text: "Accept all",
+        cls: "mod-cta",
+        attr: { type: "button" },
+      });
+      acceptAll.addEventListener("click", () => {
+        void this.acceptAllChanges(message);
+      });
+
+      const rejectAll = bulkActions.createEl("button", {
+        text: "Reject all",
+        attr: { type: "button" },
+      });
+      rejectAll.addEventListener("click", () => {
+        this.rejectAllChanges(message);
+      });
+    }
 
     for (const change of message.changes) {
       const details = container.createEl("details", {
@@ -523,30 +553,48 @@ export class AssistantView extends ItemView {
       const body = details.createDiv({ cls: "ai-assistant-change-body" });
       this.renderDiff(body, change.diff);
 
-      if (
+      const canReview =
         change.status === "pending" &&
         change.before !== undefined &&
-        change.after !== undefined
-      ) {
+        change.after !== undefined;
+      const canUndo =
+        change.status === "accepted" &&
+        change.before !== undefined &&
+        change.after !== undefined;
+
+      if (canReview || canUndo) {
         const actions = details.createDiv({
           cls: "ai-assistant-change-actions",
         });
-        const accept = actions.createEl("button", {
-          text: "Accept",
-          cls: "mod-cta",
-          attr: { type: "button" },
-        });
-        accept.addEventListener("click", () => {
-          void this.acceptChange(change);
-        });
 
-        const reject = actions.createEl("button", {
-          text: "Reject",
-          attr: { type: "button" },
-        });
-        reject.addEventListener("click", () => {
-          this.rejectChange(change);
-        });
+        if (canReview) {
+          const accept = actions.createEl("button", {
+            text: "Accept",
+            cls: "mod-cta",
+            attr: { type: "button" },
+          });
+          accept.addEventListener("click", () => {
+            void this.acceptChange(change);
+          });
+
+          const reject = actions.createEl("button", {
+            text: "Reject",
+            attr: { type: "button" },
+          });
+          reject.addEventListener("click", () => {
+            this.rejectChange(change);
+          });
+        }
+
+        if (canUndo) {
+          const undo = actions.createEl("button", {
+            text: "Undo",
+            attr: { type: "button" },
+          });
+          undo.addEventListener("click", () => {
+            void this.undoChange(change);
+          });
+        }
       }
     }
   }
@@ -580,9 +628,109 @@ export class AssistantView extends ItemView {
     }
   }
 
-  private async acceptChange(change: FileChange): Promise<void> {
+  private async applyChange(change: FileChange): Promise<boolean> {
     if (
       change.status !== "pending" ||
+      change.before === undefined ||
+      change.after === undefined
+    ) {
+      return false;
+    }
+
+    const before = change.before;
+    const after = change.after;
+    const file = this.app.vault.getAbstractFileByPath(change.path);
+
+    if (!(file instanceof TFile)) {
+      new Notice(`File not found: ${change.path}`);
+      return false;
+    }
+
+    try {
+      const current = await this.app.vault.read(file);
+
+      if (current !== before) {
+        new Notice(`The file changed since this proposal: ${change.path}`);
+        return false;
+      }
+
+      await this.app.vault.modify(file, after);
+    } catch (error) {
+      new Notice(
+        error instanceof Error ? error.message : "Could not update the file.",
+      );
+      return false;
+    }
+
+    change.status = "accepted";
+    return true;
+  }
+
+  private async acceptChange(change: FileChange): Promise<void> {
+    if (await this.applyChange(change)) {
+      this.plugin.history.markDirty();
+      new Notice(`Updated ${change.path}`);
+      this.renderMessages();
+    }
+  }
+
+  private async acceptAllChanges(message: ChatMessage): Promise<void> {
+    const pending =
+      message.changes?.filter((change) => change.status === "pending") ?? [];
+
+    if (!pending.length) {
+      return;
+    }
+
+    let applied = 0;
+
+    for (const change of pending) {
+      if (await this.applyChange(change)) {
+        applied += 1;
+      }
+    }
+
+    if (applied) {
+      this.plugin.history.markDirty();
+      new Notice(`Updated ${applied} file${applied === 1 ? "" : "s"}.`);
+    }
+
+    this.renderMessages();
+  }
+
+  private rejectChange(change: FileChange): void {
+    if (change.status !== "pending") {
+      return;
+    }
+
+    change.status = "rejected";
+    delete change.before;
+    delete change.after;
+    this.plugin.history.markDirty();
+    this.renderMessages();
+  }
+
+  private rejectAllChanges(message: ChatMessage): void {
+    const pending =
+      message.changes?.filter((change) => change.status === "pending") ?? [];
+
+    if (!pending.length) {
+      return;
+    }
+
+    for (const change of pending) {
+      change.status = "rejected";
+      delete change.before;
+      delete change.after;
+    }
+
+    this.plugin.history.markDirty();
+    this.renderMessages();
+  }
+
+  private async undoChange(change: FileChange): Promise<void> {
+    if (
+      change.status !== "accepted" ||
       change.before === undefined ||
       change.after === undefined
     ) {
@@ -601,36 +749,22 @@ export class AssistantView extends ItemView {
     try {
       const current = await this.app.vault.read(file);
 
-      if (current !== before) {
-        new Notice(`The file changed since this proposal: ${change.path}`);
+      if (current !== after) {
+        new Notice(`The file changed since this was applied: ${change.path}`);
         return;
       }
 
-      await this.app.vault.modify(file, after);
+      await this.app.vault.modify(file, before);
     } catch (error) {
       new Notice(
-        error instanceof Error ? error.message : "Could not update the file.",
+        error instanceof Error ? error.message : "Could not revert the file.",
       );
       return;
     }
 
-    change.status = "accepted";
-    delete change.before;
-    delete change.after;
+    change.status = "pending";
     this.plugin.history.markDirty();
-    new Notice(`Updated ${change.path}`);
-    this.renderMessages();
-  }
-
-  private rejectChange(change: FileChange): void {
-    if (change.status !== "pending") {
-      return;
-    }
-
-    change.status = "rejected";
-    delete change.before;
-    delete change.after;
-    this.plugin.history.markDirty();
+    new Notice(`Reverted ${change.path}`);
     this.renderMessages();
   }
 
