@@ -84,7 +84,57 @@ export function createTestVault(
     addFile(path, content);
   }
 
+  function moveFile(file: TFile, newPath: string): void {
+    const content = files.get(file.path) ?? "";
+    removeChild(file.path);
+    files.delete(file.path);
+    fileObjects.delete(file.path);
+    addFile(newPath, content);
+  }
+
+  function moveFolder(folder: TFolder, newPath: string): void {
+    const prefix = `${folder.path}/`;
+    const movedFiles = [...files.entries()]
+      .filter(([path]) => path.startsWith(prefix))
+      .map(([path, content]) => ({
+        path,
+        relativePath: path.slice(folder.path.length),
+        content,
+      }));
+    const movedFolders = [...folderObjects.keys()].filter(
+      (path) => path === folder.path || path.startsWith(prefix),
+    );
+
+    removeChild(folder.path);
+
+    for (const path of movedFolders) {
+      folderObjects.delete(path);
+    }
+
+    for (const file of movedFiles) {
+      files.delete(file.path);
+      fileObjects.delete(file.path);
+    }
+
+    for (const path of movedFolders) {
+      ensureFolderChain(newPath + path.slice(folder.path.length));
+    }
+
+    for (const file of movedFiles) {
+      addFile(newPath + file.relativePath, file.content);
+    }
+  }
+
   const app = {
+    fileManager: {
+      async renameFile(file: TFile | TFolder, newPath: string) {
+        if (file instanceof TFile) {
+          moveFile(file, newPath);
+        } else {
+          moveFolder(file, newPath);
+        }
+      },
+    },
     vault: {
       getRoot() {
         return root;

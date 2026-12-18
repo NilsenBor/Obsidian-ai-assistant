@@ -44,6 +44,10 @@ describe("file tools", () => {
       "create_folder",
       "delete_file",
       "delete_folder",
+      "move_file",
+      "move_folder",
+      "duplicate_file",
+      "duplicate_folder",
     ]);
   });
 
@@ -354,5 +358,138 @@ describe("file tools", () => {
 
     expect(second).toContain("Lines 201-250 of 250");
     expect(second).toContain("line 250");
+  });
+
+  it("stages moving and renaming files and folders", async () => {
+    const { app } = createTestVault({
+      "Notes/A.md": "A",
+      "Folder/B.md": "B",
+    });
+    const staging = new FileEditStaging(app);
+
+    expect(
+      await executeFileTool(
+        call("move_file", {
+          path: "Notes/A.md",
+          new_path: "Archive/A-renamed.md",
+        }),
+        staging,
+      ),
+    ).toContain("staged");
+    expect(
+      await executeFileTool(
+        call("move_folder", {
+          path: "Folder",
+          new_path: "Archive/Folder moved",
+        }),
+        staging,
+      ),
+    ).toContain("staged");
+
+    const changes = staging.getChanges();
+    expect(changes).toHaveLength(2);
+    expect(changes).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "move-file",
+          fromPath: "Notes/A.md",
+          path: "Archive/A-renamed.md",
+        }),
+        expect.objectContaining({
+          kind: "move-folder",
+          fromPath: "Folder",
+          path: "Archive/Folder moved",
+        }),
+      ]),
+    );
+    expect(app.vault.getAbstractFileByPath("Notes/A.md")).not.toBeNull();
+    expect(app.vault.getAbstractFileByPath("Archive/A-renamed.md")).toBeNull();
+  });
+
+  it("stages duplicating files and folders", async () => {
+    const { app } = createTestVault({
+      "Notes/A.md": "A",
+      "Folder/B.md": "B",
+    });
+    const staging = new FileEditStaging(app);
+
+    expect(
+      await executeFileTool(
+        call("duplicate_file", {
+          path: "Notes/A.md",
+          new_path: "Notes/A copy.md",
+        }),
+        staging,
+      ),
+    ).toContain("staged");
+    expect(
+      await executeFileTool(
+        call("duplicate_folder", {
+          path: "Folder",
+          new_path: "Folder copy",
+        }),
+        staging,
+      ),
+    ).toContain("staged");
+
+    const changes = staging.getChanges();
+    expect(changes).toHaveLength(2);
+
+    const fileChange = changes.find((change) => change.kind === "duplicate-file");
+    expect(fileChange).toMatchObject({
+      path: "Notes/A copy.md",
+      fromPath: "Notes/A.md",
+      after: "A",
+    });
+
+    const folderChange = changes.find(
+      (change) => change.kind === "duplicate-folder",
+    );
+    expect(folderChange).toMatchObject({
+      path: "Folder copy",
+      fromPath: "Folder",
+    });
+    expect(folderChange?.files).toEqual([
+      { path: "Folder copy/B.md", content: "B" },
+    ]);
+    expect(folderChange?.folders).toEqual(["Folder copy"]);
+    expect(app.vault.getAbstractFileByPath("Notes/A copy.md")).toBeNull();
+    expect(app.vault.getAbstractFileByPath("Folder copy")).toBeNull();
+  });
+
+  it("rejects invalid move and duplicate destinations", async () => {
+    const { app } = createTestVault({
+      "Folder/B.md": "B",
+      "Notes/A.md": "A",
+    });
+    const staging = new FileEditStaging(app);
+
+    expect(
+      await executeFileTool(
+        call("move_folder", {
+          path: "Folder",
+          new_path: "Folder/Inside",
+        }),
+        staging,
+      ),
+    ).toContain("into itself");
+    expect(
+      await executeFileTool(
+        call("duplicate_file", {
+          path: "Notes/A.md",
+          new_path: "Folder/B.md",
+        }),
+        staging,
+      ),
+    ).toContain("Destination already exists");
+    expect(
+      await executeFileTool(
+        call("duplicate_folder", {
+          path: "Folder",
+          new_path: "Folder/Inside",
+        }),
+        staging,
+      ),
+    ).toContain("into itself");
   });
 });

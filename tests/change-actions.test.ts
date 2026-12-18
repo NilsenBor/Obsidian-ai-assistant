@@ -3,7 +3,11 @@ import {
   applyFileChange,
   undoFileChange,
 } from "../src/agent/change-actions";
-import { createFileChange, createFolderChange } from "../src/agent/diff";
+import {
+  createFileChange,
+  createFolderChange,
+  createMoveChange,
+} from "../src/agent/diff";
 import {
   FileEditStaging,
   executeFileTool,
@@ -130,5 +134,83 @@ describe("file change actions", () => {
     expect(result.ok).toBe(false);
     expect(result.message).toContain("changed since this proposal");
     expect(files.get("Folder/A.md")).toBe("changed after proposal");
+  });
+
+  it("moves and restores a file", async () => {
+    const { app, files } = createTestVault({ "Notes/A.md": "A" });
+    const change = createMoveChange(
+      "Archive/A.md",
+      "Notes/A.md",
+      "move-file",
+    );
+
+    expect((await applyFileChange(app, change)).ok).toBe(true);
+    expect(files.has("Notes/A.md")).toBe(false);
+    expect(files.get("Archive/A.md")).toBe("A");
+
+    expect((await undoFileChange(app, change)).ok).toBe(true);
+    expect(files.get("Notes/A.md")).toBe("A");
+    expect(files.has("Archive/A.md")).toBe(false);
+    expect(change.status).toBe("pending");
+  });
+
+  it("moves and restores a folder with its contents", async () => {
+    const { app, files } = createTestVault({ "Folder/A.md": "A" });
+    const change = createMoveChange(
+      "Archive/Folder",
+      "Folder",
+      "move-folder",
+    );
+
+    expect((await applyFileChange(app, change)).ok).toBe(true);
+    expect(files.has("Folder/A.md")).toBe(false);
+    expect(files.get("Archive/Folder/A.md")).toBe("A");
+
+    expect((await undoFileChange(app, change)).ok).toBe(true);
+    expect(files.get("Folder/A.md")).toBe("A");
+    expect(files.has("Archive/Folder/A.md")).toBe(false);
+  });
+
+  it("duplicates and removes a file", async () => {
+    const { app, files } = createTestVault({ "Notes/A.md": "A" });
+    const change = createFileChange(
+      "Notes/A copy.md",
+      "",
+      "A",
+      "duplicate-file",
+      "Notes/A.md",
+    );
+
+    expect((await applyFileChange(app, change)).ok).toBe(true);
+    expect(files.get("Notes/A.md")).toBe("A");
+    expect(files.get("Notes/A copy.md")).toBe("A");
+
+    expect((await undoFileChange(app, change)).ok).toBe(true);
+    expect(files.has("Notes/A copy.md")).toBe(false);
+    expect(change.status).toBe("pending");
+  });
+
+  it("duplicates and removes a folder with its contents", async () => {
+    const { app, files } = createTestVault({ "Folder/A.md": "A" });
+    const staging = new FileEditStaging(app);
+    await executeFileTool(
+      {
+        id: "call-1",
+        name: "duplicate_folder",
+        arguments: JSON.stringify({
+          path: "Folder",
+          new_path: "Folder copy",
+        }),
+      },
+      staging,
+    );
+    const change = staging.getChanges()[0];
+
+    expect((await applyFileChange(app, change)).ok).toBe(true);
+    expect(files.get("Folder copy/A.md")).toBe("A");
+
+    expect((await undoFileChange(app, change)).ok).toBe(true);
+    expect(files.has("Folder copy/A.md")).toBe(false);
+    expect(change.status).toBe("pending");
   });
 });
