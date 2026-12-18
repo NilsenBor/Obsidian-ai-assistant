@@ -5,7 +5,7 @@ const BASE_RETRY_DELAY_MS = 500;
 const MAX_RETRY_DELAY_MS = 5000;
 
 const TOOL_INSTRUCTIONS =
-  "You can use the provided file tools to read and edit notes in the user's Obsidian vault. Use read_file to inspect files when needed, and use edit_file only when the user asks you to change a file. Read a file before editing it. edit_file stages a change for the user's approval; it is not applied until the user accepts it. Do not tell the user that a file was changed until they accept the change.";
+  "You can use the provided file tools to read, edit, create and delete files and folders in the user's Obsidian vault. Paths are relative to the vault root; you may work anywhere in the vault. Use read_file to inspect files, edit_file to propose replacements, create_file and create_folder to propose new items, and delete_file and delete_folder to propose deletions. Use create/delete tools only when the user asks to create or delete something. All operations are staged for the user's approval and are not applied until the user accepts them. Read a file before editing it. Do not tell the user that a file or folder was changed until they accept the change. Do not try to access system paths such as .obsidian, .git or .trash; they are protected.";
 
 export class HttpError extends Error {
   readonly status: number;

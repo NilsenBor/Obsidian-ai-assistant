@@ -1,13 +1,23 @@
 import type { AiAssistantSettings } from "./settings";
 
+export type FileChangeKind =
+  | "edit"
+  | "create"
+  | "delete"
+  | "create-folder"
+  | "delete-folder";
+
 export interface FileChange {
   path: string;
+  kind?: FileChangeKind;
   diff: string;
   additions: number;
   deletions: number;
   status: "pending" | "accepted" | "rejected";
   before?: string;
   after?: string;
+  files?: { path: string; content: string }[];
+  folders?: string[];
 }
 
 export interface ChatMessage {
