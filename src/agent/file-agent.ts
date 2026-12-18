@@ -41,7 +41,7 @@ export async function runFileAgentTurn(
     if (message.role === "user") {
       return {
         role: "user",
-        text: message.text,
+        text: formatUserMessageText(message),
         images: message.images,
       };
     }
@@ -131,4 +131,21 @@ export async function runFileAgentTurn(
   }
 
   return { text: finalText, changes };
+}
+
+export function formatUserMessageText(message: ChatMessage): string {
+  if (!message.references?.length) {
+    return message.text;
+  }
+
+  const blocks = message.references.map((reference) => {
+    const range =
+      reference.startLine === reference.endLine
+        ? `${reference.startLine}`
+        : `${reference.startLine}-${reference.endLine}`;
+
+    return `<context file="${reference.path}" lines="${range}">\n${reference.text}\n</context>`;
+  });
+
+  return `${blocks.join("\n\n")}${message.text ? `\n\n${message.text}` : ""}`;
 }

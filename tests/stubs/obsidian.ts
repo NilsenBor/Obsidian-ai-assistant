@@ -133,6 +133,11 @@ export class TFolder {
   }
 }
 
+export class MarkdownView extends ItemView {
+  file: TFile | null = null;
+  editor: any = null;
+}
+
 export function normalizePath(path: string): string {
   return path
     .replace(/\\/g, "/")
