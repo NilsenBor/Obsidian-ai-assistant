@@ -39,7 +39,8 @@ function isFileChange(value: unknown): value is FileChange {
       change.kind === "delete-folder") &&
     (change.status === "pending" ||
       change.status === "accepted" ||
-      change.status === "rejected") &&
+      change.status === "rejected" ||
+      change.status === "reverted") &&
     (change.before === undefined || typeof change.before === "string") &&
     (change.after === undefined || typeof change.after === "string") &&
     (change.files === undefined ||

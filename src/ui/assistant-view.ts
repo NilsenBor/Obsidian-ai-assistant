@@ -15,6 +15,10 @@ import {
   canUndoChange,
   undoFileChange,
 } from "../agent/change-actions";
+import {
+  canRestoreCheckpoint,
+  restoreCheckpoint,
+} from "../agent/checkpoints";
 import { runFileAgentTurn } from "../agent/file-agent";
 import { RequestCancelledError } from "../providers/shared";
 import {
@@ -761,27 +765,45 @@ export class AssistantView extends ItemView {
     const pendingChanges = message.changes.filter(
       (change) => change.status === "pending",
     );
+    const session = this.plugin.history.getActiveSession();
+    const canRestore = session ? canRestoreCheckpoint(session, message) : false;
 
-    if (pendingChanges.length) {
+    if (pendingChanges.length || canRestore) {
       const bulkActions = header.createDiv({
         cls: "ai-assistant-changes-actions",
       });
-      const acceptAll = bulkActions.createEl("button", {
-        text: "Accept all",
-        cls: "mod-cta",
-        attr: { type: "button" },
-      });
-      acceptAll.addEventListener("click", () => {
-        void this.acceptAllChanges(message);
-      });
 
-      const rejectAll = bulkActions.createEl("button", {
-        text: "Reject all",
-        attr: { type: "button" },
-      });
-      rejectAll.addEventListener("click", () => {
-        this.rejectAllChanges(message);
-      });
+      if (pendingChanges.length) {
+        const acceptAll = bulkActions.createEl("button", {
+          text: "Accept all",
+          cls: "mod-cta",
+          attr: { type: "button" },
+        });
+        acceptAll.addEventListener("click", () => {
+          void this.acceptAllChanges(message);
+        });
+
+        const rejectAll = bulkActions.createEl("button", {
+          text: "Reject all",
+          attr: { type: "button" },
+        });
+        rejectAll.addEventListener("click", () => {
+          this.rejectAllChanges(message);
+        });
+      }
+
+      if (canRestore) {
+        const restore = bulkActions.createEl("button", {
+          text: "Restore",
+          attr: {
+            type: "button",
+            title: "Restore files to the state before this message",
+          },
+        });
+        restore.addEventListener("click", () => {
+          void this.restoreMessageCheckpoint(message);
+        });
+      }
     }
 
     for (const change of message.changes) {
@@ -842,9 +864,16 @@ export class AssistantView extends ItemView {
       }
 
       if (change.status !== "pending") {
+        const statusLabel =
+          change.status === "accepted"
+            ? "Accepted"
+            : change.status === "reverted"
+              ? "Reverted"
+              : "Rejected";
+
         summary.createSpan({
           cls: `ai-assistant-change-status ${change.status}`,
-          text: change.status === "accepted" ? "Accepted" : "Rejected",
+          text: statusLabel,
         });
       }
 
@@ -973,6 +1002,51 @@ export class AssistantView extends ItemView {
       new Notice(firstError);
     }
 
+    this.renderMessages();
+  }
+
+  private async restoreMessageCheckpoint(
+    message: ChatMessage,
+  ): Promise<void> {
+    if (this.busy) {
+      return;
+    }
+
+    const session = this.plugin.history.getActiveSession();
+
+    if (!session) {
+      return;
+    }
+
+    const confirmed = window.confirm(
+      "Restore files to the state before this message? Changes from this and later AI messages will be reverted.",
+    );
+
+    if (!confirmed) {
+      return;
+    }
+
+    const result = await restoreCheckpoint(this.app, session, message);
+
+    if (!result.ok) {
+      this.plugin.history.markDirty();
+      new Notice(result.error ?? "Could not restore the checkpoint.");
+      this.renderMessages();
+      return;
+    }
+
+    this.plugin.history.markDirty();
+    const parts = [
+      `${result.reverted} change${result.reverted === 1 ? "" : "s"} reverted`,
+    ];
+
+    if (result.cleared) {
+      parts.push(
+        `${result.cleared} pending change${result.cleared === 1 ? "" : "s"} rejected`,
+      );
+    }
+
+    new Notice(`Checkpoint restored: ${parts.join(", ")}.`);
     this.renderMessages();
   }
 

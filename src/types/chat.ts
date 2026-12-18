@@ -13,7 +13,7 @@ export interface FileChange {
   diff: string;
   additions: number;
   deletions: number;
-  status: "pending" | "accepted" | "rejected";
+  status: "pending" | "accepted" | "rejected" | "reverted";
   before?: string;
   after?: string;
   files?: { path: string; content: string }[];
