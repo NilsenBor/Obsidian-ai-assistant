@@ -392,6 +392,16 @@
   font-size: var(--font-ui-smaller);
 }
 
+.ai-assistant-change-kind {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--background-secondary);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  white-space: nowrap;
+}
+
 .ai-assistant-change-stats {
   display: inline-flex;
   gap: 4px;
