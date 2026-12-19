@@ -82,4 +82,26 @@ describe("VaultIndex", () => {
     index.onFileDeleted(created);
     expect((await index.search("gamma")).total).toBe(0);
   });
+
+  it("finds a pasted text reference across the whole vault index", async () => {
+    const { app } = createTestVault({
+      "Notes/A.md": "alpha\nbeta",
+      "Notes/B.md": "gamma\ndelta",
+    });
+    const index = new VaultIndex(app);
+
+    expect(index.isReady()).toBe(false);
+    expect(index.findReference("delta")).toBeNull();
+
+    await index.ensureBuilt();
+
+    expect(index.isReady()).toBe(true);
+    expect(index.findReference("delta")).toEqual({
+      path: "Notes/B.md",
+      name: "B.md",
+      startLine: 2,
+      endLine: 2,
+      text: "delta",
+    });
+  });
 });
