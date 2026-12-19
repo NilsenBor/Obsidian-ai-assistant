@@ -204,13 +204,30 @@ export class AssistantView extends ItemView {
 
       const reference = this.findReferenceForPastedText(text);
 
-      if (!reference) {
+      if (reference) {
+        event.preventDefault();
+        this.pendingReferences.push(reference);
+        this.renderPendingReferences();
         return;
       }
 
+      if (this.plugin.vaultIndex.isReady()) {
+        const vaultReference = this.plugin.vaultIndex.findReference(text);
+
+        if (!vaultReference) {
+          return;
+        }
+
+        event.preventDefault();
+        this.pendingReferences.push(vaultReference);
+        this.renderPendingReferences();
+        return;
+      }
+
+      const start = input.selectionStart ?? input.value.length;
+      const end = input.selectionEnd ?? start;
       event.preventDefault();
-      this.pendingReferences.push(reference);
-      this.renderPendingReferences();
+      void this.handlePastedTextWithVaultIndex(text, start, end);
     });
 
     const actions = inputShell.createDiv({
@@ -293,6 +310,7 @@ export class AssistantView extends ItemView {
     this.renderMessages();
     this.renderAttachments();
     this.renderPendingReferences();
+    void this.plugin.vaultIndex.ensureBuilt();
   }
 
   async onClose(): Promise<void> {
@@ -520,6 +538,46 @@ export class AssistantView extends ItemView {
     }
 
     return null;
+  }
+
+  private async handlePastedTextWithVaultIndex(
+    text: string,
+    start: number,
+    end: number,
+  ): Promise<void> {
+    await this.plugin.vaultIndex.ensureBuilt();
+
+    if (!this.inputEl?.isConnected) {
+      return;
+    }
+
+    const reference = this.plugin.vaultIndex.findReference(text);
+
+    if (reference) {
+      this.pendingReferences.push(reference);
+      this.renderPendingReferences();
+      return;
+    }
+
+    this.insertTextAtSelection(text, start, end);
+  }
+
+  private insertTextAtSelection(
+    text: string,
+    start: number,
+    end: number,
+  ): void {
+    if (!this.inputEl?.isConnected) {
+      return;
+    }
+
+    const length = this.inputEl.value.length;
+    const safeStart = Math.min(Math.max(0, start), length);
+    const safeEnd = Math.min(Math.max(safeStart, end), length);
+
+    this.inputEl.setRangeText(text, safeStart, safeEnd, "end");
+    this.inputEl.dispatchEvent(new Event("input", { bubbles: true }));
+    this.inputEl.focus();
   }
 
   private async openReference(reference: ChatReference): Promise<void> {
