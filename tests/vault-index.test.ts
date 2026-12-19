@@ -3,7 +3,7 @@ import { VaultIndex } from "../src/agent/vault-index";
 import { createTestVault } from "./helpers/vault";
 
 describe("VaultIndex", () => {
-  it("searches indexed text files and skips protected and binary files", async () => {
+  it("searches text content and binary file names", async () => {
     const { app } = createTestVault({
       "Projects/Plan.md": "The project plan for the new vault.",
       "Notes/Other.md": "Unrelated text.",
@@ -31,6 +31,11 @@ describe("VaultIndex", () => {
       ),
     ).toBe(true);
     expect(response.results[0].snippet).toContain("project plan");
+
+    const byName = await index.search("photo");
+    expect(byName.results.map((result) => result.path)).toContain(
+      "Images/photo.png",
+    );
   });
 
   it("lists folders and files with folders first", () => {

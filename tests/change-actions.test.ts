@@ -213,4 +213,105 @@ describe("file change actions", () => {
     expect(files.has("Folder copy/A.md")).toBe(false);
     expect(change.status).toBe("pending");
   });
+
+  it("deletes and restores a binary file", async () => {
+    const { app, files } = createTestVault({
+      "Images/photo.png": "PNGDATA",
+    });
+    const staging = new FileEditStaging(app);
+    await executeFileTool(
+      {
+        id: "call-1",
+        name: "delete_file",
+        arguments: JSON.stringify({ path: "Images/photo.png" }),
+      },
+      staging,
+    );
+    const change = staging.getChanges()[0];
+
+    expect(change.binary).toBe(true);
+    expect((await applyFileChange(app, change)).ok).toBe(true);
+    expect(files.has("Images/photo.png")).toBe(false);
+
+    expect((await undoFileChange(app, change)).ok).toBe(true);
+    expect(files.get("Images/photo.png")).toBe("PNGDATA");
+  });
+
+  it("duplicates and removes a binary file", async () => {
+    const { app, files } = createTestVault({
+      "Images/photo.png": "PNGDATA",
+    });
+    const staging = new FileEditStaging(app);
+    await executeFileTool(
+      {
+        id: "call-1",
+        name: "duplicate_file",
+        arguments: JSON.stringify({
+          path: "Images/photo.png",
+          new_path: "Images/copy.png",
+        }),
+      },
+      staging,
+    );
+    const change = staging.getChanges()[0];
+
+    expect(change.binary).toBe(true);
+    expect((await applyFileChange(app, change)).ok).toBe(true);
+    expect(files.get("Images/copy.png")).toBe("PNGDATA");
+
+    expect((await undoFileChange(app, change)).ok).toBe(true);
+    expect(files.has("Images/copy.png")).toBe(false);
+  });
+
+  it("deletes and restores a folder containing binary files", async () => {
+    const { app, files } = createTestVault({
+      "Assets/photo.png": "PNGDATA",
+    });
+    const staging = new FileEditStaging(app);
+    await executeFileTool(
+      {
+        id: "call-1",
+        name: "delete_folder",
+        arguments: JSON.stringify({
+          path: "Assets",
+          recursive: true,
+        }),
+      },
+      staging,
+    );
+    const change = staging.getChanges()[0];
+
+    expect(change.files?.[0].binary).toBe(true);
+    expect((await applyFileChange(app, change)).ok).toBe(true);
+    expect(files.has("Assets/photo.png")).toBe(false);
+
+    expect((await undoFileChange(app, change)).ok).toBe(true);
+    expect(files.get("Assets/photo.png")).toBe("PNGDATA");
+  });
+
+  it("duplicates and removes a folder containing binary files", async () => {
+    const { app, files } = createTestVault({
+      "Assets/photo.png": "PNGDATA",
+    });
+    const staging = new FileEditStaging(app);
+    await executeFileTool(
+      {
+        id: "call-1",
+        name: "duplicate_folder",
+        arguments: JSON.stringify({
+          path: "Assets",
+          new_path: "Assets copy",
+        }),
+      },
+      staging,
+    );
+    const change = staging.getChanges()[0];
+
+    expect(change.files?.[0].binary).toBe(true);
+    expect((await applyFileChange(app, change)).ok).toBe(true);
+    expect(files.get("Assets copy/photo.png")).toBe("PNGDATA");
+
+    expect((await undoFileChange(app, change)).ok).toBe(true);
+    expect(files.has("Assets copy/photo.png")).toBe(false);
+  });
 });

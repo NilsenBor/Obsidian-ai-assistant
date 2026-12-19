@@ -118,8 +118,9 @@ describe("file tools", () => {
     expect(staging.getChanges()[0].after).toBe("Different Different");
   });
 
-  it("rejects invalid paths, missing files and binary files", async () => {
-    const staging = new FileEditStaging(createApp({}));
+  it("reports binary metadata and rejects text editing", async () => {
+    const { app } = createTestVault({ "image.png": "binary-data" });
+    const staging = new FileEditStaging(app);
 
     expect(
       await executeFileTool(
@@ -133,12 +134,26 @@ describe("file tools", () => {
         staging,
       ),
     ).toContain("file not found");
+
+    const metadata = await executeFileTool(
+      call("read_file", { path: "image.png" }),
+      staging,
+    );
+    expect(metadata).toContain("Binary file: image.png");
+    expect(metadata).toContain("Type: png");
+    expect(metadata).toContain("Size:");
+
     expect(
       await executeFileTool(
-        call("read_file", { path: "image.png" }),
+        call("edit_file", {
+          path: "image.png",
+          old_string: "binary",
+          new_string: "text",
+        }),
         staging,
       ),
-    ).toContain("binary file");
+    ).toContain("cannot be edited as text");
+
     expect(
       await executeFileTool(
         { id: "call-1", name: "read_file", arguments: "not json" },

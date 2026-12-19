@@ -68,6 +68,7 @@ export function createTestVault(
   function addFile(path: string, content: string): TFile {
     ensureFolderChain(parentPath(path));
     const file = new TFile(path);
+    file.stat.size = new TextEncoder().encode(content).byteLength;
     fileObjects.set(path, file);
     files.set(path, content);
     getParentFolder(path)?.children.push(file);
@@ -156,6 +157,7 @@ export function createTestVault(
       },
       async modify(file: TFile, content: string) {
         files.set(file.path, content);
+        file.stat.size = new TextEncoder().encode(content).byteLength;
       },
       async create(path: string, content: string) {
         if (fileObjects.has(path) || folderObjects.has(path)) {
@@ -163,6 +165,13 @@ export function createTestVault(
         }
 
         return addFile(path, content);
+      },
+      async createBinary(path: string, data: ArrayBuffer) {
+        if (fileObjects.has(path) || folderObjects.has(path)) {
+          throw new Error(`File or folder already exists: ${path}`);
+        }
+
+        return addFile(path, new TextDecoder().decode(data));
       },
       async createFolder(path: string) {
         if (fileObjects.has(path) || folderObjects.has(path)) {
