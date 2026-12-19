@@ -48,6 +48,7 @@ function isFileChange(value: unknown): value is FileChange {
       change.status === "reverted") &&
     (change.before === undefined || typeof change.before === "string") &&
     (change.after === undefined || typeof change.after === "string") &&
+    (change.binary === undefined || typeof change.binary === "boolean") &&
     (change.files === undefined ||
       (Array.isArray(change.files) &&
         change.files.every(
@@ -55,7 +56,9 @@ function isFileChange(value: unknown): value is FileChange {
             file &&
             typeof file === "object" &&
             typeof (file as { path?: unknown }).path === "string" &&
-            typeof (file as { content?: unknown }).content === "string",
+            typeof (file as { content?: unknown }).content === "string" &&
+            ((file as { binary?: unknown }).binary === undefined ||
+              typeof (file as { binary?: unknown }).binary === "boolean"),
         ))) &&
     (change.folders === undefined ||
       (Array.isArray(change.folders) &&

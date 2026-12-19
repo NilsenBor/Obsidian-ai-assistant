@@ -1,5 +1,9 @@
 import { TFile, TFolder, type App } from "obsidian";
 import type { FileChange } from "../types";
+import {
+  arrayBufferToBase64,
+  base64ToArrayBuffer,
+} from "../utils/binary";
 
 export interface ChangeActionResult {
   ok: boolean;
@@ -201,7 +205,9 @@ async function applyDeleteFile(app: App, change: FileChange): Promise<string> {
   }
 
   const file = getFile(app, change.path);
-  const current = await app.vault.read(file);
+  const current = change.binary
+    ? arrayBufferToBase64(await app.vault.readBinary(file))
+    : await app.vault.read(file);
 
   if (current !== before) {
     throw new Error(`The file changed since this proposal: ${change.path}`);
@@ -316,7 +322,16 @@ async function applyDuplicateFile(
   }
 
   await ensureParentFolders(app, change.path);
-  await app.vault.create(change.path, content);
+
+  if (change.binary) {
+    await app.vault.createBinary(
+      change.path,
+      base64ToArrayBuffer(content),
+    );
+  } else {
+    await app.vault.create(change.path, content);
+  }
+
   return `Duplicated ${change.path}`;
 }
 
@@ -342,7 +357,15 @@ async function applyDuplicateFolder(
     }
 
     await ensureParentFolders(app, file.path);
-    await app.vault.create(file.path, file.content);
+
+    if (file.binary) {
+      await app.vault.createBinary(
+        file.path,
+        base64ToArrayBuffer(file.content),
+      );
+    } else {
+      await app.vault.create(file.path, file.content);
+    }
   }
 
   return `Duplicated folder ${change.path}`;
@@ -397,7 +420,16 @@ async function undoDeleteFile(app: App, change: FileChange): Promise<string> {
   }
 
   await ensureParentFolders(app, change.path);
-  await app.vault.create(change.path, before);
+
+  if (change.binary) {
+    await app.vault.createBinary(
+      change.path,
+      base64ToArrayBuffer(before),
+    );
+  } else {
+    await app.vault.create(change.path, before);
+  }
+
   return `Restored ${change.path}`;
 }
 
@@ -441,7 +473,15 @@ async function undoDeleteFolder(
     }
 
     await ensureParentFolders(app, file.path);
-    await app.vault.create(file.path, file.content);
+
+    if (file.binary) {
+      await app.vault.createBinary(
+        file.path,
+        base64ToArrayBuffer(file.content),
+      );
+    } else {
+      await app.vault.create(file.path, file.content);
+    }
   }
 
   return `Restored folder ${change.path}`;
@@ -508,7 +548,9 @@ async function undoDuplicateFile(
   }
 
   const file = getFile(app, change.path);
-  const current = await app.vault.read(file);
+  const current = change.binary
+    ? arrayBufferToBase64(await app.vault.readBinary(file))
+    : await app.vault.read(file);
 
   if (current !== after) {
     throw new Error(`The duplicate changed since it was created: ${change.path}`);
@@ -566,15 +608,22 @@ async function verifyFolderSnapshot(
     throw new Error(`Folder changed since this proposal: ${change.path}`);
   }
 
-  const expectedContent = new Map(
-    (change.files ?? []).map((file) => [file.path, file.content]),
+  const expectedFilesByPath = new Map(
+    (change.files ?? []).map((file) => [file.path, file]),
   );
 
   for (const file of current.files) {
-    const expected = expectedContent.get(file.path);
-    const currentContent = await app.vault.read(file);
+    const expected = expectedFilesByPath.get(file.path);
 
-    if (expected === undefined || currentContent !== expected) {
+    if (!expected) {
+      throw new Error(`Folder changed since this proposal: ${change.path}`);
+    }
+
+    const currentContent = expected.binary
+      ? arrayBufferToBase64(await app.vault.readBinary(file))
+      : await app.vault.read(file);
+
+    if (currentContent !== expected.content) {
       throw new Error(`Folder changed since this proposal: ${change.path}`);
     }
   }

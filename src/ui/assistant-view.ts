@@ -916,6 +916,13 @@ export class AssistantView extends ItemView {
         });
       }
 
+      if (change.binary || change.files?.some((file) => file.binary)) {
+        summary.createSpan({
+          cls: "ai-assistant-change-kind",
+          text: "binary",
+        });
+      }
+
       if (kind === "delete-folder" || kind === "duplicate-folder") {
         const fileCount = change.files?.length ?? 0;
 
@@ -932,7 +939,8 @@ export class AssistantView extends ItemView {
       } else if (
         kind !== "create-folder" &&
         kind !== "move-file" &&
-        kind !== "move-folder"
+        kind !== "move-folder" &&
+        !change.binary
       ) {
         const stats = summary.createSpan({
           cls: "ai-assistant-change-stats",

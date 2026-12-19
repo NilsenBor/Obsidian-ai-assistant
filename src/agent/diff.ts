@@ -39,7 +39,7 @@ export function createFileChange(
 export function createFolderChange(
   path: string,
   kind: "create-folder" | "delete-folder" | "duplicate-folder",
-  files?: { path: string; content: string }[],
+  files?: { path: string; content: string; binary?: boolean }[],
   folders?: string[],
   fromPath?: string,
 ): FileChange {
@@ -86,5 +86,26 @@ export function createMoveChange(
     additions: 0,
     deletions: 0,
     status: "pending",
+  };
+}
+
+export function createBinaryChange(
+  path: string,
+  before: string,
+  after: string,
+  kind: "delete" | "duplicate-file",
+  fromPath?: string,
+): FileChange {
+  return {
+    path,
+    kind,
+    fromPath,
+    diff: "",
+    additions: 0,
+    deletions: 0,
+    status: "pending",
+    before,
+    after,
+    binary: true,
   };
 }
