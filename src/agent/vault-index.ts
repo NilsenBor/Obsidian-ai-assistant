@@ -1,4 +1,6 @@
 import { TFile, TFolder, type App, type TAbstractFile } from "obsidian";
+import type { ChatReference } from "../types";
+import { createReferenceFromReadingContent } from "../utils/chat-reference";
 import { isBinaryPath, isProtectedPath } from "./paths";
 
 const DEFAULT_SEARCH_LIMIT = 8;
@@ -63,6 +65,33 @@ export class VaultIndex {
 
       await this.building;
     }
+  }
+
+  isReady(): boolean {
+    return this.built;
+  }
+
+  findReference(text: string): ChatReference | null {
+    if (!this.built) {
+      return null;
+    }
+
+    for (const entry of this.files.values()) {
+      const reference = createReferenceFromReadingContent(
+        {
+          path: entry.path,
+          name: getBaseName(entry.path),
+        },
+        entry.content,
+        text,
+      );
+
+      if (reference) {
+        return reference;
+      }
+    }
+
+    return null;
   }
 
   async search(
