@@ -28,6 +28,7 @@ import {
 } from "../utils/images";
 import {
   createReferenceFromEditor,
+  createReferenceFromReadingContent,
   formatReferenceLines,
 } from "../utils/chat-reference";
 import type {
@@ -503,6 +504,18 @@ export class AssistantView extends ItemView {
 
       if (reference) {
         return reference;
+      }
+
+      if (view.getMode() === "preview") {
+        const readingReference = createReferenceFromReadingContent(
+          view.file,
+          view.getViewData(),
+          text,
+        );
+
+        if (readingReference) {
+          return readingReference;
+        }
       }
     }
 
