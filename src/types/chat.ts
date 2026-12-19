@@ -21,7 +21,8 @@ export interface FileChange {
   status: "pending" | "accepted" | "rejected" | "reverted";
   before?: string;
   after?: string;
-  files?: { path: string; content: string }[];
+  binary?: boolean;
+  files?: { path: string; content: string; binary?: boolean }[];
   folders?: string[];
 }
 

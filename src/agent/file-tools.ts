@@ -1,10 +1,12 @@
 import { TFile, TFolder, type App } from "obsidian";
 import type { FileChange, ToolCall, ToolDefinition } from "../types";
 import {
+  createBinaryChange,
   createFileChange,
   createFolderChange,
   createMoveChange,
 } from "./diff";
+import { arrayBufferToBase64 } from "../utils/binary";
 import {
   getFilePath,
   getParentPath,
@@ -24,7 +26,7 @@ export const FILE_TOOLS: ToolDefinition[] = [
   {
     name: "read_file",
     description:
-      "Read a text file from the Obsidian vault. Paths are relative to the vault root. Returns at most 200 lines by default; use start_line and max_lines to page through large files.",
+      "Read a file from the Obsidian vault. Paths are relative to the vault root. Text files return content, at most 200 lines by default; use start_line and max_lines to page through large files. Binary files return metadata such as type, size and modification time instead of content.",
     parameters: {
       type: "object",
       properties: {
@@ -49,7 +51,7 @@ export const FILE_TOOLS: ToolDefinition[] = [
   {
     name: "search_vault",
     description:
-      "Search the vault's text files by path and content. Returns a few relevant paths with short snippets. Use this to locate files before reading them; do not try to read the whole vault.",
+      "Search the vault's file paths and text content. Returns a few relevant paths with short snippets. Use this to locate files before reading them; do not try to read the whole vault.",
     parameters: {
       type: "object",
       properties: {
@@ -91,7 +93,7 @@ export const FILE_TOOLS: ToolDefinition[] = [
   {
     name: "edit_file",
     description:
-      "Propose a replacement in an existing vault file. Provide the exact old text and its replacement. The change is staged and will only be written after the user accepts it.",
+      "Propose a replacement in an existing text file. Provide the exact old text and its replacement. The change is staged and will only be written after the user accepts it.",
     parameters: {
       type: "object",
       properties: {
@@ -157,7 +159,7 @@ export const FILE_TOOLS: ToolDefinition[] = [
   {
     name: "delete_file",
     description:
-      "Propose deleting an existing text file from the vault. The file is moved to trash only after the user accepts the change.",
+      "Propose deleting an existing file from the vault. The file is moved to trash only after the user accepts the change.",
     parameters: {
       type: "object",
       properties: {
@@ -234,7 +236,7 @@ export const FILE_TOOLS: ToolDefinition[] = [
   {
     name: "duplicate_file",
     description:
-      "Propose creating a copy of a text file at a new path. The copy is staged and only created after the user accepts it.",
+      "Propose creating a copy of a file at a new path. The copy is staged and only created after the user accepts it.",
     parameters: {
       type: "object",
       properties: {
@@ -254,7 +256,7 @@ export const FILE_TOOLS: ToolDefinition[] = [
   {
     name: "duplicate_folder",
     description:
-      "Propose creating a recursive copy of a folder with its text files at a new path. The copy is staged and only created after the user accepts it.",
+      "Propose creating a recursive copy of a folder with its files at a new path. The copy is staged and only created after the user accepts it.",
     parameters: {
       type: "object",
       properties: {
@@ -276,10 +278,11 @@ export const FILE_TOOLS: ToolDefinition[] = [
 interface StagedFile {
   original: string | null;
   working: string | null;
+  binary?: boolean;
 }
 
 interface DeletedFolderSnapshot {
-  files: { path: string; content: string }[];
+  files: { path: string; content: string; binary?: boolean }[];
   folders: string[];
 }
 
@@ -321,6 +324,76 @@ export class FileEditStaging {
     });
 
     return { exists: true, content };
+  }
+
+  async describe(
+    path: string,
+  ): Promise<{
+    exists: boolean;
+    size: number;
+    extension: string;
+    mtime: number;
+  }> {
+    if (this.isUnderDeletedFolder(path)) {
+      return { exists: false, size: 0, extension: "", mtime: 0 };
+    }
+
+    const staged = this.files.get(path);
+
+    if (staged) {
+      if (staged.working === null) {
+        return { exists: false, size: 0, extension: "", mtime: 0 };
+      }
+
+      return {
+        exists: true,
+        size: new TextEncoder().encode(staged.working).byteLength,
+        extension: getExtension(path),
+        mtime: 0,
+      };
+    }
+
+    const file = this.app.vault.getAbstractFileByPath(path);
+
+    if (!(file instanceof TFile)) {
+      return { exists: false, size: 0, extension: "", mtime: 0 };
+    }
+
+    return {
+      exists: true,
+      size: file.stat?.size ?? 0,
+      extension: file.extension || getExtension(path),
+      mtime: file.stat?.mtime ?? 0,
+    };
+  }
+
+  async readBinary(
+    path: string,
+  ): Promise<{ exists: boolean; content: string }> {
+    if (this.isUnderDeletedFolder(path)) {
+      return { exists: false, content: "" };
+    }
+
+    const staged = this.files.get(path);
+
+    if (staged) {
+      if (staged.working === null) {
+        return { exists: false, content: "" };
+      }
+
+      if (staged.binary) {
+        return { exists: true, content: staged.working };
+      }
+    }
+
+    const file = this.app.vault.getAbstractFileByPath(path);
+
+    if (!(file instanceof TFile)) {
+      return { exists: false, content: "" };
+    }
+
+    const buffer = await this.app.vault.readBinary(file);
+    return { exists: true, content: arrayBufferToBase64(buffer) };
   }
 
   async applyEdit(
@@ -497,6 +570,20 @@ export class FileEditStaging {
       return { ok: false, error: `File not found: ${path}` };
     }
 
+    if (isBinaryPath(path)) {
+      const content = arrayBufferToBase64(
+        await this.app.vault.readBinary(file),
+      );
+
+      this.files.set(path, {
+        original: content,
+        working: null,
+        binary: true,
+      });
+
+      return { ok: true };
+    }
+
     const content = await this.app.vault.read(file);
 
     this.files.set(path, {
@@ -535,7 +622,7 @@ export class FileEditStaging {
       };
     }
 
-    const files: { path: string; content: string }[] = [];
+    const files: { path: string; content: string; binary?: boolean }[] = [];
     const folders: string[] = [];
 
     try {
@@ -573,7 +660,9 @@ export class FileEditStaging {
       return { ok: false, error: "The source and destination are the same." };
     }
 
-    const source = await this.read(fromPath);
+    const source = isBinaryPath(fromPath)
+      ? await this.readBinary(fromPath)
+      : await this.read(fromPath);
 
     if (!source.exists) {
       return { ok: false, error: `File not found: ${fromPath}` };
@@ -586,13 +675,21 @@ export class FileEditStaging {
     }
 
     this.extraChanges.push(
-      createFileChange(
-        toPath,
-        "",
-        source.content,
-        "duplicate-file",
-        fromPath,
-      ),
+      isBinaryPath(fromPath)
+        ? createBinaryChange(
+            toPath,
+            "",
+            source.content,
+            "duplicate-file",
+            fromPath,
+          )
+        : createFileChange(
+            toPath,
+            "",
+            source.content,
+            "duplicate-file",
+            fromPath,
+          ),
     );
 
     return { ok: true };
@@ -639,7 +736,7 @@ export class FileEditStaging {
       return { ok: false, error: unavailable };
     }
 
-    const sourceFiles: { path: string; content: string }[] = [];
+    const sourceFiles: { path: string; content: string; binary?: boolean }[] = [];
     const sourceFolders: string[] = [];
 
     try {
@@ -654,6 +751,7 @@ export class FileEditStaging {
     const files = sourceFiles.map((file) => ({
       path: toPath + file.path.slice(fromPath.length),
       content: file.content,
+      binary: file.binary,
     }));
     const folders = sourceFolders.map(
       (folder) => toPath + folder.slice(fromPath.length),
@@ -777,6 +875,16 @@ export class FileEditStaging {
     const changes: FileChange[] = [];
 
     for (const [path, staged] of this.files) {
+      if (staged.binary) {
+        if (staged.original !== null && staged.working === null) {
+          changes.push(
+            createBinaryChange(path, staged.original, "", "delete"),
+          );
+        }
+
+        continue;
+      }
+
       if (staged.original === null && staged.working !== null) {
         changes.push(createFileChange(path, "", staged.working, "create"));
       } else if (staged.original !== null && staged.working === null) {
@@ -901,7 +1009,7 @@ export class FileEditStaging {
 
   private async collectFolder(
     folder: TFolder,
-    files: { path: string; content: string }[],
+    files: { path: string; content: string; binary?: boolean }[],
     folders: string[],
   ): Promise<void> {
     folders.push(folder.path);
@@ -917,9 +1025,14 @@ export class FileEditStaging {
       }
 
       if (isBinaryPath(child.path)) {
-        throw new Error(
-          `Folder contains a binary file: ${child.path}. Delete it separately.`,
-        );
+        files.push({
+          path: child.path,
+          content: arrayBufferToBase64(
+            await this.app.vault.readBinary(child),
+          ),
+          binary: true,
+        });
+        continue;
       }
 
       files.push({
@@ -1032,10 +1145,6 @@ export async function executeFileTool(
       return `Error: ${newPath} is a protected system path.`;
     }
 
-    if (call.name === "duplicate_file" && isBinaryPath(path)) {
-      return `Error: ${path} looks like a binary file, which is not supported.`;
-    }
-
     const result =
       call.name === "move_file"
         ? await staging.moveFile(path, newPath)
@@ -1059,7 +1168,17 @@ export async function executeFileTool(
 
   if (call.name === "read_file" || call.name === "edit_file") {
     if (isBinaryPath(path)) {
-      return `Error: ${path} looks like a binary file, which is not supported.`;
+      if (call.name === "edit_file") {
+        return `Error: ${path} is a binary file and cannot be edited as text. Use move/rename, duplicate or delete instead.`;
+      }
+
+      const info = await staging.describe(path);
+
+      if (!info.exists) {
+        return `Error: file not found: ${path}`;
+      }
+
+      return formatBinaryFileInfo(path, info);
     }
 
     if (call.name === "read_file") {
@@ -1128,10 +1247,6 @@ export async function executeFileTool(
   }
 
   if (call.name === "delete_file") {
-    if (isBinaryPath(path)) {
-      return `Error: ${path} looks like a binary file, which is not supported.`;
-    }
-
     const result = await staging.deleteFile(path);
 
     if (!result.ok) {
@@ -1237,4 +1352,48 @@ function sliceFileContent(
       : "";
 
   return `${header}${selected}${footer}`;
+}
+
+function formatBinaryFileInfo(
+  path: string,
+  info: { size: number; extension: string; mtime: number },
+): string {
+  const lines = [
+    `Binary file: ${path}`,
+    `Type: ${info.extension || "unknown"}`,
+    `Size: ${formatBytes(info.size)} (${info.size} bytes)`,
+  ];
+
+  if (info.mtime > 0) {
+    lines.push(`Modified: ${new Date(info.mtime).toLocaleString()}`);
+  }
+
+  lines.push(
+    "The content is binary and cannot be shown as text. File operations such as move/rename, duplicate and delete are supported.",
+  );
+
+  return lines.join("\n");
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+
+  const units = ["KB", "MB", "GB", "TB"];
+  let value = bytes / 1024;
+  let unit = units[0];
+
+  for (let index = 1; index < units.length && value >= 1024; index += 1) {
+    value /= 1024;
+    unit = units[index];
+  }
+
+  return `${value.toFixed(value >= 10 ? 0 : 1)} ${unit}`;
+}
+
+function getExtension(path: string): string {
+  const name = path.split("/").pop() ?? "";
+  const dot = name.lastIndexOf(".");
+  return dot === -1 ? "" : name.slice(dot + 1).toLowerCase();
 }

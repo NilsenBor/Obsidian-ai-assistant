@@ -288,7 +288,9 @@ export class VaultIndex {
         cursor += 1;
 
         try {
-          const content = await this.app.vault.cachedRead(file);
+          const content = isBinaryPath(file.path)
+            ? ""
+            : await this.app.vault.cachedRead(file);
           indexed.push(createIndexedFile(file.path, content));
         } catch {
           // A file may disappear or become unreadable during the scan.
@@ -315,7 +317,9 @@ export class VaultIndex {
     }
 
     try {
-      const content = await this.app.vault.cachedRead(file);
+      const content = isBinaryPath(file.path)
+        ? ""
+        : await this.app.vault.cachedRead(file);
       this.files.set(file.path, createIndexedFile(file.path, content));
     } catch {
       this.files.delete(file.path);
@@ -334,7 +338,7 @@ export class VaultIndex {
   }
 
   private isIndexable(file: TFile): boolean {
-    return !isProtectedPath(file.path) && !isBinaryPath(file.path);
+    return !isProtectedPath(file.path);
   }
 }
 
