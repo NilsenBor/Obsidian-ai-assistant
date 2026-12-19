@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   createReferenceFromEditor,
+  createReferenceFromReadingContent,
   formatReferenceLines,
   referenceTextsMatch,
 } from "../src/utils/chat-reference";
@@ -83,5 +84,47 @@ describe("chat references", () => {
         text: "",
       }),
     ).toBe("2-5");
+  });
+
+  it("builds a reference from reading-mode text", () => {
+    const reference = createReferenceFromReadingContent(
+      { path: "Notes/A.md", name: "A.md" },
+      "alpha\nbeta\ngamma",
+      "beta",
+    );
+
+    expect(reference).toEqual({
+      path: "Notes/A.md",
+      name: "A.md",
+      startLine: 2,
+      endLine: 2,
+      text: "beta",
+    });
+  });
+
+  it("matches reading-mode text across markdown formatting", () => {
+    const content =
+      "# Heading\n\nSome **bold** text and a [link](https://example.com).\nMore text.";
+    const reference = createReferenceFromReadingContent(
+      { path: "Notes/A.md", name: "A.md" },
+      content,
+      "Heading\n\nSome bold text and a link.\nMore text.",
+    );
+
+    expect(reference).toMatchObject({
+      startLine: 1,
+      endLine: 4,
+      text: content,
+    });
+  });
+
+  it("does not create a reading reference when the text is absent", () => {
+    const reference = createReferenceFromReadingContent(
+      { path: "Notes/A.md", name: "A.md" },
+      "alpha\nbeta",
+      "missing",
+    );
+
+    expect(reference).toBeNull();
   });
 });
