@@ -78,6 +78,7 @@ export interface ChatRequest {
   messages: ProviderMessage[];
   tools?: ToolDefinition[];
   activeFilePath?: string;
+  contextSummary?: string;
   signal?: AbortSignal;
   onText?: (delta: string) => void;
 }

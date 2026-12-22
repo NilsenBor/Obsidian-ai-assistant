@@ -10,6 +10,11 @@ export interface ChangeActionResult {
   message: string;
 }
 
+export interface ApplyPendingResult {
+  applied: number;
+  firstError?: string;
+}
+
 export function canApplyChange(change: FileChange): boolean {
   if (change.status !== "pending") {
     return false;
@@ -58,6 +63,30 @@ export function canUndoChange(change: FileChange): boolean {
     case "duplicate-folder":
       return true;
   }
+}
+
+export async function applyPendingChanges(
+  app: App,
+  changes: FileChange[],
+): Promise<ApplyPendingResult> {
+  let applied = 0;
+  let firstError: string | undefined;
+
+  for (const change of changes) {
+    if (change.status !== "pending") {
+      continue;
+    }
+
+    const result = await applyFileChange(app, change);
+
+    if (result.ok) {
+      applied += 1;
+    } else if (!firstError) {
+      firstError = result.message;
+    }
+  }
+
+  return { applied, firstError };
 }
 
 export async function applyFileChange(

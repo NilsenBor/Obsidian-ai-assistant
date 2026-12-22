@@ -11,6 +11,7 @@ import {
 import type AiAssistantPlugin from "../main";
 import {
   applyFileChange,
+  applyPendingChanges,
   canApplyChange,
   canUndoChange,
   undoFileChange,
@@ -76,6 +77,7 @@ export class AssistantView extends ItemView {
   private chatSelectEl: HTMLSelectElement | null = null;
   private newChatButtonEl: HTMLButtonElement | null = null;
   private deleteButtonEl: HTMLButtonElement | null = null;
+  private acceptAllButtonEl: HTMLButtonElement | null = null;
   private messagesEl: HTMLElement | null = null;
   private referencesEl: HTMLElement | null = null;
   private attachmentsEl: HTMLElement | null = null;
@@ -126,6 +128,20 @@ export class AssistantView extends ItemView {
       this.renderMessages();
       this.renderAttachments();
       this.renderPendingReferences();
+    });
+
+    const acceptAllButton = header.createEl("button", {
+      cls: "clickable-icon ai-assistant-icon-button",
+      attr: {
+        type: "button",
+        "aria-label": "Accept all pending changes",
+        title: "Accept all pending changes",
+      },
+    });
+    setIcon(acceptAllButton, "check-check");
+    this.acceptAllButtonEl = acceptAllButton;
+    acceptAllButton.addEventListener("click", () => {
+      void this.acceptAllPendingChanges();
     });
 
     const newChatButton = header.createEl("button", {
@@ -716,6 +732,7 @@ export class AssistantView extends ItemView {
     }
 
     this.messagesEl.scrollTop = this.messagesEl.scrollHeight;
+    this.updateGlobalAcceptState();
   }
 
   private async send(): Promise<void> {
@@ -1073,29 +1090,95 @@ export class AssistantView extends ItemView {
       return;
     }
 
-    let applied = 0;
-    let firstError: string | null = null;
+    const result = await applyPendingChanges(this.app, pending);
 
-    for (const change of pending) {
-      const result = await applyFileChange(this.app, change);
-
-      if (result.ok) {
-        applied += 1;
-      } else if (!firstError) {
-        firstError = result.message;
-      }
-    }
-
-    if (applied) {
+    if (result.applied) {
       this.plugin.history.markDirty();
-      new Notice(`Applied ${applied} change${applied === 1 ? "" : "s"}.`);
+      new Notice(
+        `Applied ${result.applied} change${result.applied === 1 ? "" : "s"}.`,
+      );
     }
 
-    if (firstError) {
-      new Notice(firstError);
+    if (result.firstError) {
+      new Notice(result.firstError);
     }
 
     this.renderMessages();
+  }
+
+  private async acceptAllPendingChanges(): Promise<void> {
+    if (this.busy) {
+      return;
+    }
+
+    const pending = this.getPendingChanges();
+
+    if (!pending.length) {
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `Accept ${pending.length} pending change${pending.length === 1 ? "" : "s"} across all chats?`,
+    );
+
+    if (!confirmed) {
+      return;
+    }
+
+    const result = await applyPendingChanges(this.app, pending);
+
+    if (result.applied) {
+      this.plugin.history.markDirty();
+      new Notice(
+        `Accepted ${result.applied} pending change${result.applied === 1 ? "" : "s"}.`,
+      );
+    }
+
+    if (result.firstError) {
+      new Notice(result.firstError);
+    }
+
+    this.renderMessages();
+  }
+
+  private getPendingChanges(): FileChange[] {
+    const changes: FileChange[] = [];
+    const sessions = [...this.plugin.history.getSessions()].sort(
+      (left, right) => left.createdAt - right.createdAt,
+    );
+
+    for (const session of sessions) {
+      for (const message of session.messages) {
+        for (const change of message.changes ?? []) {
+          if (change.status === "pending") {
+            changes.push(change);
+          }
+        }
+      }
+    }
+
+    return changes;
+  }
+
+  private updateGlobalAcceptState(): void {
+    if (!this.acceptAllButtonEl) {
+      return;
+    }
+
+    const pending = this.getPendingChanges().length;
+    this.acceptAllButtonEl.disabled = this.busy || pending === 0;
+    this.acceptAllButtonEl.setAttribute(
+      "aria-label",
+      pending
+        ? `Accept all pending changes (${pending})`
+        : "Accept all pending changes",
+    );
+    this.acceptAllButtonEl.setAttribute(
+      "title",
+      pending
+        ? `Accept all ${pending} pending change${pending === 1 ? "" : "s"} across all chats`
+        : "No pending changes",
+    );
   }
 
   private async restoreMessageCheckpoint(
@@ -1227,5 +1310,7 @@ export class AssistantView extends ItemView {
       this.deleteButtonEl.disabled =
         this.busy || !this.plugin.history.getActiveSession();
     }
+
+    this.updateGlobalAcceptState();
   }
 }

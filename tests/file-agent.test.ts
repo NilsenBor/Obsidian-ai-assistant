@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
-import { formatUserMessageText, runFileAgentTurn } from "../src/agent/file-agent";
+import { formatUserMessageText } from "../src/agent/context-window";
+import { runFileAgentTurn } from "../src/agent/file-agent";
 import { VaultIndex } from "../src/agent/vault-index";
 import { createDefaultSettings } from "../src/types";
 import { DONE, openAiEvent, sseResponse, textResponse } from "./helpers";
@@ -223,6 +224,55 @@ describe("file agent", () => {
     expect(result.text).toBe("Found it.");
     expect(result.changes).toEqual([]);
     expect(JSON.stringify(calls[1].messages)).toContain("Notes/Project.md");
+  });
+
+  it("compresses older history and passes it as a summary", async () => {
+    const { app } = createTestVault();
+    const settings = createDefaultSettings();
+    settings.contextWindowTokens = 4500;
+    const calls: any[] = [];
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      calls.push(JSON.parse(String(init.body)));
+      return sseResponse([
+        openAiEvent({ content: "Ok" }),
+        DONE,
+      ]);
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await runFileAgentTurn({
+      app,
+      settings,
+      apiKey: "test-key",
+      messages: [
+        { role: "user", text: "old question ".repeat(200) },
+        { role: "assistant", text: "old answer ".repeat(200) },
+        { role: "user", text: "recent question" },
+      ],
+    });
+
+    const requestMessages = calls[0].messages;
+    const systemPrompt = requestMessages[0].content;
+
+    expect(result.text).toBe("Ok");
+    expect(systemPrompt).toContain("Earlier conversation summary");
+    expect(systemPrompt).toContain("old answer");
+    expect(
+      requestMessages
+        .slice(1)
+        .some(
+          (message: any) =>
+            message.role === "user" &&
+            String(message.content).includes("old question"),
+        ),
+    ).toBe(false);
+    expect(
+      requestMessages.some(
+        (message: any) =>
+          message.role === "user" && message.content === "recent question",
+      ),
+    ).toBe(true);
   });
 
   it("formats pasted file references as context for the model", () => {

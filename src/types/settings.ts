@@ -12,6 +12,7 @@ export interface AiAssistantSettings {
   supportsImages: boolean;
   requestTimeoutSeconds: number;
   requestRetries: number;
+  contextWindowTokens: number;
 }
 
 const DEFAULT_SYSTEM_PROMPT =
@@ -36,5 +37,6 @@ export function createDefaultSettings(): AiAssistantSettings {
     supportsImages: true,
     requestTimeoutSeconds: 120,
     requestRetries: 2,
+    contextWindowTokens: 24000,
   };
 }

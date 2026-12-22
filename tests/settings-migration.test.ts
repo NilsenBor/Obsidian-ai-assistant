@@ -63,6 +63,7 @@ describe("settings migration", () => {
     expect(saved.apiKey).toBeUndefined();
     expect(plugin.settings.requestTimeoutSeconds).toBe(120);
     expect(plugin.settings.requestRetries).toBe(2);
+    expect(plugin.settings.contextWindowTokens).toBe(24000);
   });
 
   it("keeps stored provider profiles and per-provider keys", async () => {
@@ -83,6 +84,7 @@ describe("settings migration", () => {
     stored.supportsImages = false;
     stored.requestTimeoutSeconds = 45;
     stored.requestRetries = 4;
+    stored.contextWindowTokens = 64000;
 
     let saved = false;
     plugin.loadData = async () => stored;
@@ -99,6 +101,7 @@ describe("settings migration", () => {
     expect(plugin.settings.supportsImages).toBe(false);
     expect(plugin.settings.requestTimeoutSeconds).toBe(45);
     expect(plugin.settings.requestRetries).toBe(4);
+    expect(plugin.settings.contextWindowTokens).toBe(64000);
     expect(plugin.getApiKey("openai")).toBe("openai-key");
     expect(plugin.getApiKey("gemini")).toBe("gemini-key");
     expect(plugin.getApiKey("anthropic")).toBe("");

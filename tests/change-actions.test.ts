@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   applyFileChange,
+  applyPendingChanges,
   undoFileChange,
 } from "../src/agent/change-actions";
 import {
@@ -313,5 +314,24 @@ describe("file change actions", () => {
 
     expect((await undoFileChange(app, change)).ok).toBe(true);
     expect(files.has("Assets copy/photo.png")).toBe(false);
+  });
+
+  it("applies pending changes in order and skips non-pending changes", async () => {
+    const { app, files } = createTestVault({ "A.md": "old" });
+    const edit = createFileChange("A.md", "old", "new");
+    const created = createFileChange("B.md", "", "B", "create");
+    const rejected = createFileChange("C.md", "", "C", "create");
+    rejected.status = "rejected";
+
+    const result = await applyPendingChanges(app, [edit, rejected, created]);
+
+    expect(result.applied).toBe(2);
+    expect(result.firstError).toBeUndefined();
+    expect(files.get("A.md")).toBe("new");
+    expect(files.get("B.md")).toBe("B");
+    expect(files.has("C.md")).toBe(false);
+    expect(edit.status).toBe("accepted");
+    expect(created.status).toBe("accepted");
+    expect(rejected.status).toBe("rejected");
   });
 });

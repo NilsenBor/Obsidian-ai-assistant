@@ -174,6 +174,38 @@ export class AiAssistantSettingTab extends PluginSettingTab {
           });
       });
 
+    new Setting(containerEl).setName("Context").setHeading();
+
+    new Setting(containerEl)
+      .setName("Context window (tokens)")
+      .setDesc(
+        "Approximate token budget for chat history. Older messages are compressed into a short summary and omitted when the budget is exceeded.",
+      )
+      .addText((text) => {
+        text.inputEl.type = "number";
+        text.inputEl.min = "1000";
+        text.inputEl.step = "1000";
+        text
+          .setValue(String(this.plugin.settings.contextWindowTokens))
+          .onChange(async (value) => {
+            if (!value.trim()) {
+              return;
+            }
+
+            const tokens = Number(value);
+
+            if (!Number.isFinite(tokens)) {
+              return;
+            }
+
+            this.plugin.settings.contextWindowTokens = Math.max(
+              1000,
+              Math.round(tokens),
+            );
+            await this.plugin.saveSettings();
+          });
+      });
+
     new Setting(containerEl).setName("Instructions").setHeading();
 
     new Setting(containerEl)

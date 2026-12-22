@@ -178,6 +178,12 @@ export default class AiAssistantPlugin extends Plugin {
         data.requestRetries >= 0
           ? Math.floor(data.requestRetries)
           : defaults.requestRetries,
+      contextWindowTokens:
+        typeof data?.contextWindowTokens === "number" &&
+        Number.isFinite(data.contextWindowTokens) &&
+        data.contextWindowTokens > 0
+          ? Math.max(1000, Math.floor(data.contextWindowTokens))
+          : defaults.contextWindowTokens,
     };
 
     const legacySecret =

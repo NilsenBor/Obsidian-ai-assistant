@@ -106,6 +106,7 @@ export async function requestAnthropic({
   messages,
   tools,
   activeFilePath,
+  contextSummary,
   signal,
   onText,
 }: ChatRequest): Promise<ChatResponse> {
@@ -130,6 +131,7 @@ export async function requestAnthropic({
     settings,
     Boolean(tools?.length),
     activeFilePath,
+    contextSummary,
   );
   const body: Record<string, unknown> = {
     model: getProviderProfile(settings).model.trim(),
