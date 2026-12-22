@@ -1,5 +1,6 @@
 import { Notice, Plugin, type Editor } from "obsidian";
 import { ChatHistoryStore } from "./history/chat-history-store";
+import { ChatSummaryManager } from "./history/chat-summary-manager";
 import { VaultIndex } from "./agent/vault-index";
 import { AiAssistantSettingTab } from "./settings/settings-tab";
 import {
@@ -26,6 +27,15 @@ export default class AiAssistantPlugin extends Plugin {
   settings: AiAssistantSettings = createDefaultSettings();
   history: ChatHistoryStore = new ChatHistoryStore(this.app, (message) => {
     new Notice(message);
+  });
+  chatSummaries: ChatSummaryManager = new ChatSummaryManager({
+    app: this.app,
+    history: this.history,
+    getSettings: () => this.settings,
+    getApiKey: () => this.getApiKey(),
+    onError: (message) => {
+      new Notice(message);
+    },
   });
   vaultIndex: VaultIndex = new VaultIndex(this.app);
 

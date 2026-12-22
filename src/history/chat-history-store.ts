@@ -123,7 +123,10 @@ function isChatSession(value: unknown): value is ChatSession {
     typeof session.updatedAt === "number" &&
     Number.isFinite(session.updatedAt) &&
     Array.isArray(session.messages) &&
-    session.messages.every(isChatMessage)
+    session.messages.every(isChatMessage) &&
+    (session.summary === undefined || typeof session.summary === "string") &&
+    (session.summaryPath === undefined ||
+      typeof session.summaryPath === "string")
   );
 }
 
