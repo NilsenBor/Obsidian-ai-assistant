@@ -65,6 +65,16 @@
   padding-right: 4px;
 }
 
+.ai-assistant-history-loader {
+  display: flex;
+  justify-content: center;
+  padding: 2px 0;
+}
+
+.ai-assistant-history-loader button {
+  font-size: var(--font-ui-smaller);
+}
+
 .ai-assistant-message {
   max-width: 95%;
   padding: 8px 10px;
