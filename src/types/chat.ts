@@ -48,6 +48,8 @@ export interface ChatSession {
   createdAt: number;
   updatedAt: number;
   messages: ChatMessage[];
+  summary?: string;
+  summaryPath?: string;
 }
 
 export interface ToolCall {

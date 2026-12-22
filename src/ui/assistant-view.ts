@@ -80,6 +80,7 @@ export class AssistantView extends ItemView {
   private newChatButtonEl: HTMLButtonElement | null = null;
   private deleteButtonEl: HTMLButtonElement | null = null;
   private acceptAllButtonEl: HTMLButtonElement | null = null;
+  private summaryButtonEl: HTMLButtonElement | null = null;
   private messagesEl: HTMLElement | null = null;
   private referencesEl: HTMLElement | null = null;
   private attachmentsEl: HTMLElement | null = null;
@@ -132,6 +133,20 @@ export class AssistantView extends ItemView {
       this.renderMessages();
       this.renderAttachments();
       this.renderPendingReferences();
+    });
+
+    const summaryButton = header.createEl("button", {
+      cls: "clickable-icon ai-assistant-icon-button",
+      attr: {
+        type: "button",
+        "aria-label": "Open chat summary",
+        title: "Open chat summary",
+      },
+    });
+    setIcon(summaryButton, "file-text");
+    this.summaryButtonEl = summaryButton;
+    summaryButton.addEventListener("click", () => {
+      void this.openChatSummary();
     });
 
     const acceptAllButton = header.createEl("button", {
@@ -818,6 +833,7 @@ export class AssistantView extends ItemView {
     };
 
     this.plugin.history.appendMessage(session.id, userMessage);
+    void this.plugin.chatSummaries.enqueue(session.id, userMessage);
 
     this.inputEl.value = "";
     this.pendingImages = [];
@@ -847,11 +863,14 @@ export class AssistantView extends ItemView {
         },
       });
 
-      this.plugin.history.appendMessage(session.id, {
+      const assistantMessage: ChatMessage = {
         role: "assistant",
         text: result.text,
         changes: result.changes.length ? result.changes : undefined,
-      });
+      };
+
+      this.plugin.history.appendMessage(session.id, assistantMessage);
+      void this.plugin.chatSummaries.enqueue(session.id, assistantMessage);
     } catch (error) {
       if (error instanceof RequestCancelledError) {
         this.errorMessage = null;
@@ -1211,24 +1230,73 @@ export class AssistantView extends ItemView {
   }
 
   private updateGlobalAcceptState(): void {
-    if (!this.acceptAllButtonEl) {
+    if (this.acceptAllButtonEl) {
+      const pending = this.getPendingChanges().length;
+      this.acceptAllButtonEl.disabled = this.busy || pending === 0;
+      this.acceptAllButtonEl.setAttribute(
+        "aria-label",
+        pending
+          ? `Accept all pending changes (${pending})`
+          : "Accept all pending changes",
+      );
+      this.acceptAllButtonEl.setAttribute(
+        "title",
+        pending
+          ? `Accept all ${pending} pending change${pending === 1 ? "" : "s"} across all chats`
+          : "No pending changes",
+      );
+    }
+
+    this.updateSummaryButtonState();
+  }
+
+  private updateSummaryButtonState(): void {
+    if (!this.summaryButtonEl) {
       return;
     }
 
-    const pending = this.getPendingChanges().length;
-    this.acceptAllButtonEl.disabled = this.busy || pending === 0;
-    this.acceptAllButtonEl.setAttribute(
-      "aria-label",
-      pending
-        ? `Accept all pending changes (${pending})`
-        : "Accept all pending changes",
-    );
-    this.acceptAllButtonEl.setAttribute(
+    const session = this.plugin.history.getActiveSession();
+    const hasSummary = Boolean(session?.summaryPath);
+    this.summaryButtonEl.disabled = !hasSummary;
+    this.summaryButtonEl.setAttribute(
       "title",
-      pending
-        ? `Accept all ${pending} pending change${pending === 1 ? "" : "s"} across all chats`
-        : "No pending changes",
+      hasSummary ? "Open chat summary" : "Chat summary is not ready yet",
     );
+  }
+
+  private async openChatSummary(): Promise<void> {
+    const session = this.plugin.history.getActiveSession();
+    const path = session?.summaryPath;
+
+    if (!path) {
+      new Notice("Chat summary is not ready yet.");
+      return;
+    }
+
+    const file = this.app.vault.getAbstractFileByPath(path);
+
+    if (!(file instanceof TFile)) {
+      new Notice("Chat summary file not found.");
+      return;
+    }
+
+    try {
+      const existing = this.app.workspace
+        .getLeavesOfType("markdown")
+        .find(
+          (leaf) =>
+            leaf.view instanceof MarkdownView &&
+            leaf.view.file?.path === path,
+        );
+      const leaf = existing ?? this.app.workspace.getLeaf("tab");
+
+      await leaf.openFile(file, { active: true });
+      await this.app.workspace.revealLeaf(leaf);
+    } catch (error) {
+      new Notice(
+        error instanceof Error ? error.message : String(error),
+      );
+    }
   }
 
   private async restoreMessageCheckpoint(
