@@ -32,6 +32,7 @@ import {
   createReferenceFromReadingContent,
   formatReferenceLines,
 } from "../utils/chat-reference";
+import { getVisibleMessages } from "./message-window";
 import type {
   ChatMessage,
   ChatReference,
@@ -74,6 +75,7 @@ export class AssistantView extends ItemView {
   private streamingText = "";
   private streamingEl: HTMLElement | null = null;
   private errorMessage: string | null = null;
+  private assistantHistoryLimit = 2;
   private chatSelectEl: HTMLSelectElement | null = null;
   private newChatButtonEl: HTMLButtonElement | null = null;
   private deleteButtonEl: HTMLButtonElement | null = null;
@@ -107,6 +109,7 @@ export class AssistantView extends ItemView {
     const root = this.contentEl;
     root.empty();
     root.addClass("ai-assistant-panel");
+    this.assistantHistoryLimit = 2;
 
     const header = root.createDiv({ cls: "ai-assistant-header" });
     const chatSelect = header.createEl("select", {
@@ -119,6 +122,7 @@ export class AssistantView extends ItemView {
       this.errorMessage = null;
       this.pendingImages = [];
       this.pendingReferences = [];
+      this.assistantHistoryLimit = 2;
 
       if (this.inputEl) {
         this.inputEl.value = "";
@@ -356,6 +360,7 @@ export class AssistantView extends ItemView {
     this.errorMessage = null;
     this.pendingImages = [];
     this.pendingReferences = [];
+    this.assistantHistoryLimit = 2;
 
     if (this.inputEl) {
       this.inputEl.value = "";
@@ -386,6 +391,7 @@ export class AssistantView extends ItemView {
     this.errorMessage = null;
     this.pendingImages = [];
     this.pendingReferences = [];
+    this.assistantHistoryLimit = 2;
 
     if (this.inputEl) {
       this.inputEl.value = "";
@@ -647,18 +653,46 @@ export class AssistantView extends ItemView {
     }
   }
 
-  private renderMessages(): void {
+  private renderMessages(preserveScroll = false): void {
     if (!this.messagesEl) {
       return;
     }
+
+    const previousScrollHeight = preserveScroll
+      ? this.messagesEl.scrollHeight
+      : 0;
+    const previousScrollTop = preserveScroll ? this.messagesEl.scrollTop : 0;
 
     this.unloadMarkdownComponents();
     this.messagesEl.empty();
 
     const session = this.plugin.history.getActiveSession();
     const messages = session?.messages ?? [];
+    const visible = getVisibleMessages(
+      messages,
+      this.assistantHistoryLimit,
+      (message) =>
+        Boolean(
+          message.changes?.some((change) => change.status === "pending"),
+        ),
+    );
 
-    for (const message of messages) {
+    if (visible.hiddenCount > 0) {
+      const loader = this.messagesEl.createDiv({
+        cls: "ai-assistant-history-loader",
+      });
+      const loadButton = loader.createEl("button", {
+        text: `Load earlier messages (${visible.hiddenCount})`,
+        attr: { type: "button" },
+      });
+
+      loadButton.disabled = this.busy;
+      loadButton.addEventListener("click", () => {
+        this.loadEarlierMessages();
+      });
+    }
+
+    for (const message of visible.messages) {
       const bubble = this.messagesEl.createDiv({
         cls: `ai-assistant-message ${message.role}`,
       });
@@ -731,8 +765,24 @@ export class AssistantView extends ItemView {
       });
     }
 
-    this.messagesEl.scrollTop = this.messagesEl.scrollHeight;
+    if (preserveScroll) {
+      this.messagesEl.scrollTop =
+        previousScrollTop +
+        (this.messagesEl.scrollHeight - previousScrollHeight);
+    } else {
+      this.messagesEl.scrollTop = this.messagesEl.scrollHeight;
+    }
+
     this.updateGlobalAcceptState();
+  }
+
+  private loadEarlierMessages(): void {
+    if (this.busy) {
+      return;
+    }
+
+    this.assistantHistoryLimit += 2;
+    this.renderMessages(true);
   }
 
   private async send(): Promise<void> {
