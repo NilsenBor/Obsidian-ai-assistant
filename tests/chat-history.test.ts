@@ -202,6 +202,24 @@ describe("ChatHistoryStore", () => {
     ]);
   });
 
+  it("persists chat summary metadata", () => {
+    const { app } = createStorageApp();
+    const store = new ChatHistoryStore(app);
+    const session = store.createSession();
+
+    session.summary = "## Summary\n- Point";
+    session.summaryPath = "AI Assistant Chats/Test - abc.md";
+    store.markDirty();
+    store.flush();
+
+    const restored = new ChatHistoryStore(app).getActiveSession();
+
+    expect(restored?.summary).toBe("## Summary\n- Point");
+    expect(restored?.summaryPath).toBe(
+      "AI Assistant Chats/Test - abc.md",
+    );
+  });
+
   it("ignores malformed stored history", () => {
     const { app, storage } = createStorageApp();
     storage["ai-assistant-chat-history"] = {
