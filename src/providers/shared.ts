@@ -41,12 +41,19 @@ export function getSystemPrompt(
   settings: AiAssistantSettings,
   hasTools = false,
   activeFilePath?: string,
+  contextSummary?: string,
 ): string {
   const parts = [settings.systemPrompt.trim()];
   const rules = settings.rules.trim();
 
   if (rules) {
     parts.push(`Rules:\n${rules}`);
+  }
+
+  if (contextSummary) {
+    parts.push(
+      `Earlier conversation summary (older messages were compressed to save context):\n${contextSummary}`,
+    );
   }
 
   if (hasTools) {

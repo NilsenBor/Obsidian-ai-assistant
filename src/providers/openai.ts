@@ -73,6 +73,7 @@ export async function requestOpenAi({
   messages,
   tools,
   activeFilePath,
+  contextSummary,
   signal,
   onText,
 }: ChatRequest): Promise<ChatResponse> {
@@ -91,6 +92,7 @@ export async function requestOpenAi({
     settings,
     Boolean(tools?.length),
     activeFilePath,
+    contextSummary,
   );
   const apiMessages = [
     ...(systemPrompt ? [{ role: "system", content: systemPrompt }] : []),

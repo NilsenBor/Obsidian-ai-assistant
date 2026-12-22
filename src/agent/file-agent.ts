@@ -13,6 +13,10 @@ import {
   FILE_TOOLS,
   FileEditStaging,
 } from "./file-tools";
+import {
+  formatUserMessageText,
+  prepareContextWindow,
+} from "./context-window";
 import type { VaultIndex } from "./vault-index";
 
 const MAX_TOOL_STEPS = 10;
@@ -37,7 +41,11 @@ export async function runFileAgentTurn(
   options: FileAgentTurnOptions,
 ): Promise<FileAgentTurnResult> {
   const staging = new FileEditStaging(options.app);
-  const providerMessages: ProviderMessage[] = options.messages.map((message) => {
+  const context = prepareContextWindow(
+    options.messages,
+    options.settings.contextWindowTokens,
+  );
+  const providerMessages: ProviderMessage[] = context.messages.map((message) => {
     if (message.role === "user") {
       return {
         role: "user",
@@ -68,6 +76,7 @@ export async function runFileAgentTurn(
         messages: providerMessages,
         tools: FILE_TOOLS,
         activeFilePath: options.activeFilePath,
+        contextSummary: context.summary,
         signal: options.signal,
         onText,
       });
@@ -86,6 +95,7 @@ export async function runFileAgentTurn(
         apiKey: options.apiKey,
         messages: providerMessages,
         activeFilePath: options.activeFilePath,
+        contextSummary: context.summary,
         signal: options.signal,
         onText,
       });
@@ -131,21 +141,4 @@ export async function runFileAgentTurn(
   }
 
   return { text: finalText, changes };
-}
-
-export function formatUserMessageText(message: ChatMessage): string {
-  if (!message.references?.length) {
-    return message.text;
-  }
-
-  const blocks = message.references.map((reference) => {
-    const range =
-      reference.startLine === reference.endLine
-        ? `${reference.startLine}`
-        : `${reference.startLine}-${reference.endLine}`;
-
-    return `<context file="${reference.path}" lines="${range}">\n${reference.text}\n</context>`;
-  });
-
-  return `${blocks.join("\n\n")}${message.text ? `\n\n${message.text}` : ""}`;
 }

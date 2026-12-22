@@ -169,6 +169,7 @@ export async function requestGemini({
   messages,
   tools,
   activeFilePath,
+  contextSummary,
   signal,
   onText,
 }: ChatRequest): Promise<ChatResponse> {
@@ -183,6 +184,7 @@ export async function requestGemini({
     settings,
     Boolean(tools?.length),
     activeFilePath,
+    contextSummary,
   );
   const body: Record<string, unknown> = {
     contents: toGeminiContents(messages),
