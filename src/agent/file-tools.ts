@@ -21,6 +21,7 @@ import type {
 
 const DEFAULT_READ_LINES = 200;
 const MAX_READ_LINES = 1000;
+const DEFAULT_MAX_SNAPSHOT_BYTES = 512 * 1024;
 
 export const FILE_TOOLS: ToolDefinition[] = [
   {
@@ -288,13 +289,15 @@ interface DeletedFolderSnapshot {
 
 export class FileEditStaging {
   private app: App;
+  private maxSnapshotBytes: number;
   private files = new Map<string, StagedFile>();
   private createdFolders = new Set<string>();
   private deletedFolders = new Map<string, DeletedFolderSnapshot>();
   private extraChanges: FileChange[] = [];
 
-  constructor(app: App) {
+  constructor(app: App, maxSnapshotBytes = DEFAULT_MAX_SNAPSHOT_BYTES) {
     this.app = app;
+    this.maxSnapshotBytes = maxSnapshotBytes;
   }
 
   async read(path: string): Promise<{ exists: boolean; content: string }> {
@@ -437,9 +440,21 @@ export class FileEditStaging {
       };
     }
 
-    staged.working = replaceAll
+    const nextWorking = replaceAll
       ? staged.working.split(oldString).join(newString)
       : staged.working.replace(oldString, () => newString);
+    const snapshotBytes =
+      this.textBytes(nextWorking) +
+      (staged.original !== null ? this.textBytes(staged.original) : 0);
+
+    if (snapshotBytes > this.maxSnapshotBytes) {
+      return {
+        ok: false,
+        error: this.snapshotLimitError(path),
+      };
+    }
+
+    staged.working = nextWorking;
 
     return { ok: true };
   }
@@ -489,6 +504,13 @@ export class FileEditStaging {
       return {
         ok: false,
         error: `Path conflicts with a staged item: ${stagedDescendant}`,
+      };
+    }
+
+    if (this.textBytes(content) > this.maxSnapshotBytes) {
+      return {
+        ok: false,
+        error: this.snapshotLimitError(path),
       };
     }
 
@@ -560,6 +582,17 @@ export class FileEditStaging {
         return { ok: true };
       }
 
+      const snapshotBytes = staged.binary
+        ? this.base64Bytes(staged.original)
+        : this.textBytes(staged.original);
+
+      if (snapshotBytes > this.maxSnapshotBytes) {
+        return {
+          ok: false,
+          error: this.snapshotLimitError(path),
+        };
+      }
+
       staged.working = null;
       return { ok: true };
     }
@@ -570,10 +603,24 @@ export class FileEditStaging {
       return { ok: false, error: `File not found: ${path}` };
     }
 
+    if ((file.stat?.size ?? 0) > this.maxSnapshotBytes) {
+      return {
+        ok: false,
+        error: this.snapshotLimitError(path),
+      };
+    }
+
     if (isBinaryPath(path)) {
       const content = arrayBufferToBase64(
         await this.app.vault.readBinary(file),
       );
+
+      if (this.base64Bytes(content) > this.maxSnapshotBytes) {
+        return {
+          ok: false,
+          error: this.snapshotLimitError(path),
+        };
+      }
 
       this.files.set(path, {
         original: content,
@@ -585,6 +632,13 @@ export class FileEditStaging {
     }
 
     const content = await this.app.vault.read(file);
+
+    if (this.textBytes(content) > this.maxSnapshotBytes) {
+      return {
+        ok: false,
+        error: this.snapshotLimitError(path),
+      };
+    }
 
     this.files.set(path, {
       original: content,
@@ -634,6 +688,13 @@ export class FileEditStaging {
       };
     }
 
+    if (this.folderSnapshotBytes(files) > this.maxSnapshotBytes) {
+      return {
+        ok: false,
+        error: this.snapshotLimitError(path),
+      };
+    }
+
     this.deletedFolders.set(path, { files, folders });
     return { ok: true };
   }
@@ -666,6 +727,17 @@ export class FileEditStaging {
 
     if (!source.exists) {
       return { ok: false, error: `File not found: ${fromPath}` };
+    }
+
+    const sourceBytes = isBinaryPath(fromPath)
+      ? this.base64Bytes(source.content)
+      : this.textBytes(source.content);
+
+    if (sourceBytes > this.maxSnapshotBytes) {
+      return {
+        ok: false,
+        error: this.snapshotLimitError(fromPath),
+      };
     }
 
     const unavailable = this.getDestinationConflict(toPath);
@@ -745,6 +817,13 @@ export class FileEditStaging {
       return {
         ok: false,
         error: error instanceof Error ? error.message : String(error),
+      };
+    }
+
+    if (this.folderSnapshotBytes(sourceFiles) > this.maxSnapshotBytes) {
+      return {
+        ok: false,
+        error: this.snapshotLimitError(fromPath),
       };
     }
 
@@ -1005,6 +1084,32 @@ export class FileEditStaging {
     }
 
     return false;
+  }
+
+  private textBytes(value: string): number {
+    return new TextEncoder().encode(value).byteLength;
+  }
+
+  private base64Bytes(value: string): number {
+    return Math.ceil((value.length * 3) / 4);
+  }
+
+  private folderSnapshotBytes(
+    files: { path: string; content: string; binary?: boolean }[],
+  ): number {
+    return files.reduce(
+      (total, file) =>
+        total +
+        (file.binary
+          ? this.base64Bytes(file.content)
+          : this.textBytes(file.content)),
+      0,
+    );
+  }
+
+  private snapshotLimitError(path: string): string {
+    const limitKb = Math.max(1, Math.round(this.maxSnapshotBytes / 1024));
+    return `Snapshot for ${path} exceeds the limit of ${limitKb} KB. Increase the snapshot limit in AI Assistant settings or use Obsidian for this operation.`;
   }
 
   private async collectFolder(

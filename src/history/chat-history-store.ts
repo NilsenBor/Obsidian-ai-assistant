@@ -10,6 +10,7 @@ const HISTORY_VERSION = 1;
 const STORAGE_KEY = "ai-assistant-chat-history";
 const SAVE_DELAY_MS = 250;
 const NEW_CHAT_TITLE = "New chat";
+const DEFAULT_MAX_HISTORY_BYTES = 4 * 1024 * 1024;
 
 interface StoredHistory {
   version: number;
@@ -140,13 +141,19 @@ function titleFromMessage(message: ChatMessage): string {
 export class ChatHistoryStore {
   private app: App;
   private onWarning?: (message: string) => void;
+  private getMaxHistoryBytes?: () => number;
   private cache: StoredHistory | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private imagesDropped = false;
 
-  constructor(app: App, onWarning?: (message: string) => void) {
+  constructor(
+    app: App,
+    onWarning?: (message: string) => void,
+    getMaxHistoryBytes?: () => number,
+  ) {
     this.app = app;
     this.onWarning = onWarning;
+    this.getMaxHistoryBytes = getMaxHistoryBytes;
   }
 
   private getHistory(): StoredHistory {
@@ -299,17 +306,56 @@ export class ChatHistoryStore {
       return;
     }
 
-    if (this.imagesDropped) {
-      this.persistWithoutImages();
+    const maxBytes = this.getHistoryLimitBytes();
+    const imagesWereDropped = this.imagesDropped;
+    const fullSize = this.serializedSize(this.cache);
+    const withoutImagesSize = this.serializedSize(
+      this.getHistoryWithoutImages(this.cache),
+    );
+
+    if (this.imagesDropped || fullSize > maxBytes) {
+      let droppedChats = 0;
+
+      if (withoutImagesSize > maxBytes) {
+        droppedChats = this.dropOldestChatsToFit(maxBytes);
+      }
+
+      this.imagesDropped = true;
+      const finalSize = this.serializedSize(
+        this.getHistoryWithoutImages(this.cache),
+      );
+      const reasons: string[] = [];
+
+      if (droppedChats > 0) {
+        reasons.push(
+          `${droppedChats} oldest chat${droppedChats === 1 ? "" : "s"} removed`,
+        );
+      }
+
+      if (finalSize > maxBytes) {
+        reasons.push("the current chat is larger than the limit");
+      }
+
+      if (reasons.length) {
+        this.onWarning?.(
+          `Chat history exceeded the size limit; ${reasons.join("; ")}.`,
+        );
+      } else if (!imagesWereDropped && fullSize > maxBytes) {
+        this.onWarning?.(
+          "Chat history is too large, so images were not saved. Text history is saved.",
+        );
+      }
+
+      this.saveWithoutImagesSafely();
       return;
     }
 
     try {
       this.app.saveLocalStorage(STORAGE_KEY, this.cache);
     } catch {
+      this.imagesDropped = true;
       try {
         this.persistWithoutImages();
-        this.imagesDropped = true;
         this.onWarning?.(
           "Chat history is too large, so images were not saved. Text history is saved.",
         );
@@ -320,14 +366,20 @@ export class ChatHistoryStore {
     }
   }
 
-  private persistWithoutImages(): void {
-    if (!this.cache) {
-      return;
-    }
+  private getHistoryLimitBytes(): number {
+    const configured = this.getMaxHistoryBytes?.();
 
-    const history = this.cache;
+    return configured && Number.isFinite(configured) && configured > 0
+      ? Math.floor(configured)
+      : DEFAULT_MAX_HISTORY_BYTES;
+  }
 
-    this.app.saveLocalStorage(STORAGE_KEY, {
+  private serializedSize(history: StoredHistory): number {
+    return new TextEncoder().encode(JSON.stringify(history)).byteLength;
+  }
+
+  private getHistoryWithoutImages(history: StoredHistory): StoredHistory {
+    return {
       version: history.version,
       activeId: history.activeId,
       sessions: history.sessions.map((session) => ({
@@ -342,6 +394,61 @@ export class ChatHistoryStore {
           return copy;
         }),
       })),
-    });
+    };
+  }
+
+  private dropOldestChatsToFit(maxBytes: number): number {
+    if (!this.cache) {
+      return 0;
+    }
+
+    const history = this.cache;
+
+    if (
+      this.serializedSize(this.getHistoryWithoutImages(history)) <= maxBytes
+    ) {
+      return 0;
+    }
+
+    let dropped = 0;
+    const candidates = [...history.sessions]
+      .filter((session) => session.id !== history.activeId)
+      .sort((left, right) => left.updatedAt - right.updatedAt);
+
+    for (const session of candidates) {
+      history.sessions = history.sessions.filter(
+        (item) => item.id !== session.id,
+      );
+      dropped += 1;
+
+      if (
+        this.serializedSize(this.getHistoryWithoutImages(history)) <=
+        maxBytes
+      ) {
+        break;
+      }
+    }
+
+    return dropped;
+  }
+
+  private saveWithoutImagesSafely(): void {
+    try {
+      this.persistWithoutImages();
+    } catch (error) {
+      console.error("AI Assistant: could not save chat history", error);
+      this.onWarning?.("Could not save chat history.");
+    }
+  }
+
+  private persistWithoutImages(): void {
+    if (!this.cache) {
+      return;
+    }
+
+    this.app.saveLocalStorage(
+      STORAGE_KEY,
+      this.getHistoryWithoutImages(this.cache),
+    );
   }
 }

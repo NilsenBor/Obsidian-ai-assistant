@@ -206,6 +206,68 @@ export class AiAssistantSettingTab extends PluginSettingTab {
           });
       });
 
+    new Setting(containerEl).setName("Storage").setHeading();
+
+    new Setting(containerEl)
+      .setName("Max snapshot size (KB)")
+      .setDesc(
+        "Maximum content snapshot stored for a file change. Operations whose snapshot would be larger are rejected so Undo and checkpoints remain reliable.",
+      )
+      .addText((text) => {
+        text.inputEl.type = "number";
+        text.inputEl.min = "64";
+        text.inputEl.step = "64";
+        text
+          .setValue(String(this.plugin.settings.maxSnapshotSizeKb))
+          .onChange(async (value) => {
+            if (!value.trim()) {
+              return;
+            }
+
+            const size = Number(value);
+
+            if (!Number.isFinite(size)) {
+              return;
+            }
+
+            this.plugin.settings.maxSnapshotSizeKb = Math.max(
+              64,
+              Math.round(size),
+            );
+            await this.plugin.saveSettings();
+          });
+      });
+
+    new Setting(containerEl)
+      .setName("Max history size (MB)")
+      .setDesc(
+        "Maximum saved chat history size. When exceeded, images are dropped first and the oldest chats are removed while keeping the active chat.",
+      )
+      .addText((text) => {
+        text.inputEl.type = "number";
+        text.inputEl.min = "1";
+        text.inputEl.step = "1";
+        text
+          .setValue(String(this.plugin.settings.maxHistorySizeMb))
+          .onChange(async (value) => {
+            if (!value.trim()) {
+              return;
+            }
+
+            const size = Number(value);
+
+            if (!Number.isFinite(size)) {
+              return;
+            }
+
+            this.plugin.settings.maxHistorySizeMb = Math.max(
+              1,
+              Math.round(size),
+            );
+            await this.plugin.saveSettings();
+          });
+      });
+
     new Setting(containerEl).setName("Instructions").setHeading();
 
     new Setting(containerEl)
