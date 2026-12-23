@@ -64,6 +64,8 @@ describe("settings migration", () => {
     expect(plugin.settings.requestTimeoutSeconds).toBe(120);
     expect(plugin.settings.requestRetries).toBe(2);
     expect(plugin.settings.contextWindowTokens).toBe(24000);
+    expect(plugin.settings.maxSnapshotSizeKb).toBe(512);
+    expect(plugin.settings.maxHistorySizeMb).toBe(4);
   });
 
   it("keeps stored provider profiles and per-provider keys", async () => {
@@ -85,6 +87,8 @@ describe("settings migration", () => {
     stored.requestTimeoutSeconds = 45;
     stored.requestRetries = 4;
     stored.contextWindowTokens = 64000;
+    stored.maxSnapshotSizeKb = 256;
+    stored.maxHistorySizeMb = 8;
 
     let saved = false;
     plugin.loadData = async () => stored;
@@ -102,6 +106,8 @@ describe("settings migration", () => {
     expect(plugin.settings.requestTimeoutSeconds).toBe(45);
     expect(plugin.settings.requestRetries).toBe(4);
     expect(plugin.settings.contextWindowTokens).toBe(64000);
+    expect(plugin.settings.maxSnapshotSizeKb).toBe(256);
+    expect(plugin.settings.maxHistorySizeMb).toBe(8);
     expect(plugin.getApiKey("openai")).toBe("openai-key");
     expect(plugin.getApiKey("gemini")).toBe("gemini-key");
     expect(plugin.getApiKey("anthropic")).toBe("");

@@ -507,4 +507,46 @@ describe("file tools", () => {
       ),
     ).toContain("into itself");
   });
+
+  it("rejects file snapshots above the configured limit", async () => {
+    const { app } = createTestVault({
+      "A.md": "small",
+      "photo.png": "x".repeat(100),
+    });
+    const staging = new FileEditStaging(app, 32);
+
+    const created = await staging.createFile("Big.md", "x".repeat(100));
+    expect(created.ok).toBe(false);
+    expect(created.ok ? "" : created.error).toContain("exceeds the limit");
+
+    const edited = await staging.applyEdit("A.md", "small", "x".repeat(100), false);
+    expect(edited.ok).toBe(false);
+    expect(edited.ok ? "" : edited.error).toContain("exceeds the limit");
+
+    const deleted = await staging.deleteFile("photo.png");
+    expect(deleted.ok).toBe(false);
+    expect(deleted.ok ? "" : deleted.error).toContain("exceeds the limit");
+
+    const duplicated = await staging.duplicateFile("photo.png", "copy.png");
+    expect(duplicated.ok).toBe(false);
+    expect(duplicated.ok ? "" : duplicated.error).toContain("exceeds the limit");
+    expect(staging.getChanges()).toEqual([]);
+  });
+
+  it("rejects folder snapshots above the configured limit", async () => {
+    const { app } = createTestVault({
+      "Folder/A.md": "x".repeat(20),
+      "Folder/B.md": "y".repeat(20),
+    });
+    const staging = new FileEditStaging(app, 32);
+
+    const deleted = await staging.deleteFolder("Folder", true);
+    expect(deleted.ok).toBe(false);
+    expect(deleted.ok ? "" : deleted.error).toContain("exceeds the limit");
+
+    const duplicated = await staging.duplicateFolder("Folder", "Folder copy");
+    expect(duplicated.ok).toBe(false);
+    expect(duplicated.ok ? "" : duplicated.error).toContain("exceeds the limit");
+    expect(staging.getChanges()).toEqual([]);
+  });
 });

@@ -133,6 +133,37 @@ describe("ChatHistoryStore", () => {
     expect(warnings).toHaveLength(1);
   });
 
+  it("trims oldest chats when history exceeds the size limit", () => {
+    const { app } = createStorageApp();
+    const warnings: string[] = [];
+    const store = new ChatHistoryStore(
+      app,
+      (message) => warnings.push(message),
+      () => 2000,
+    );
+    const sessions = [];
+
+    for (let index = 0; index < 6; index += 1) {
+      const session = store.createSession();
+      store.appendMessage(session.id, {
+        role: "user",
+        text: `${index} ${"x".repeat(300)}`,
+      });
+      session.updatedAt = index + 1;
+      sessions.push(session);
+    }
+
+    store.flush();
+
+    const saved = store.getSessions();
+    expect(saved.length).toBeLessThan(6);
+    expect(saved.some((session) => session.id === sessions[0].id)).toBe(false);
+    expect(saved.some((session) => session.id === sessions[5].id)).toBe(true);
+    expect(warnings.some((warning) => warning.includes("oldest chat"))).toBe(
+      true,
+    );
+  });
+
   it("persists folder deletion snapshots", () => {
     const { app } = createStorageApp();
     const store = new ChatHistoryStore(app);
