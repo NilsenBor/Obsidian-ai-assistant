@@ -13,6 +13,8 @@ export interface AiAssistantSettings {
   requestTimeoutSeconds: number;
   requestRetries: number;
   contextWindowTokens: number;
+  maxSnapshotSizeKb: number;
+  maxHistorySizeMb: number;
 }
 
 const DEFAULT_SYSTEM_PROMPT =
@@ -38,5 +40,7 @@ export function createDefaultSettings(): AiAssistantSettings {
     requestTimeoutSeconds: 120,
     requestRetries: 2,
     contextWindowTokens: 24000,
+    maxSnapshotSizeKb: 512,
+    maxHistorySizeMb: 4,
   };
 }

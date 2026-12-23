@@ -40,7 +40,10 @@ export interface FileAgentTurnResult {
 export async function runFileAgentTurn(
   options: FileAgentTurnOptions,
 ): Promise<FileAgentTurnResult> {
-  const staging = new FileEditStaging(options.app);
+  const staging = new FileEditStaging(
+    options.app,
+    options.settings.maxSnapshotSizeKb * 1024,
+  );
   const context = prepareContextWindow(
     options.messages,
     options.settings.contextWindowTokens,

@@ -25,9 +25,13 @@ type StoredSettings = Partial<Omit<AiAssistantSettings, "providers">> & {
 
 export default class AiAssistantPlugin extends Plugin {
   settings: AiAssistantSettings = createDefaultSettings();
-  history: ChatHistoryStore = new ChatHistoryStore(this.app, (message) => {
-    new Notice(message);
-  });
+  history: ChatHistoryStore = new ChatHistoryStore(
+    this.app,
+    (message) => {
+      new Notice(message);
+    },
+    () => this.settings.maxHistorySizeMb * 1024 * 1024,
+  );
   chatSummaries: ChatSummaryManager = new ChatSummaryManager({
     app: this.app,
     history: this.history,
@@ -194,6 +198,18 @@ export default class AiAssistantPlugin extends Plugin {
         data.contextWindowTokens > 0
           ? Math.max(1000, Math.floor(data.contextWindowTokens))
           : defaults.contextWindowTokens,
+      maxSnapshotSizeKb:
+        typeof data?.maxSnapshotSizeKb === "number" &&
+        Number.isFinite(data.maxSnapshotSizeKb) &&
+        data.maxSnapshotSizeKb > 0
+          ? Math.max(64, Math.floor(data.maxSnapshotSizeKb))
+          : defaults.maxSnapshotSizeKb,
+      maxHistorySizeMb:
+        typeof data?.maxHistorySizeMb === "number" &&
+        Number.isFinite(data.maxHistorySizeMb) &&
+        data.maxHistorySizeMb > 0
+          ? Math.max(1, Math.floor(data.maxHistorySizeMb))
+          : defaults.maxHistorySizeMb,
     };
 
     const legacySecret =
