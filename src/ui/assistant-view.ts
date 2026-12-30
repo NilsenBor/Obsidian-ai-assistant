@@ -1,3 +1,4 @@
+import { renderChanges } from "./change-list";
 import {
   Component,
   ItemView,
@@ -12,8 +13,6 @@ import type AiAssistantPlugin from "../main";
 import {
   applyFileChange,
   applyPendingChanges,
-  canApplyChange,
-  canUndoChange,
   undoFileChange,
 } from "../agent/change-actions";
 import {
@@ -37,33 +36,9 @@ import type {
   ChatMessage,
   ChatReference,
   FileChange,
-  FileChangeKind,
 } from "../types";
 
 export const ASSISTANT_VIEW_TYPE = "ai-assistant-view";
-
-function getChangeKindLabel(kind: FileChangeKind): string | null {
-  switch (kind) {
-    case "create":
-      return "new file";
-    case "delete":
-      return "deleted";
-    case "create-folder":
-      return "new folder";
-    case "delete-folder":
-      return "delete folder";
-    case "move-file":
-      return "move/rename";
-    case "move-folder":
-      return "move/rename folder";
-    case "duplicate-file":
-      return "duplicate";
-    case "duplicate-folder":
-      return "duplicate folder";
-    default:
-      return null;
-  }
-}
 
 export class AssistantView extends ItemView {
   private plugin: AiAssistantPlugin;
@@ -755,7 +730,16 @@ export class AssistantView extends ItemView {
       }
 
       if (message.changes?.length) {
-        this.renderChanges(bubble, message);
+        const session = this.plugin.history.getActiveSession();
+        renderChanges(bubble, message, {
+          canRestore: !!session && canRestoreCheckpoint(session, message),
+          acceptAll: () => this.acceptAllChanges(message),
+          rejectAll: () => this.rejectAllChanges(message),
+          restore: () => this.restoreMessageCheckpoint(message),
+          accept: (change) => this.acceptChange(change),
+          reject: (change) => this.rejectChange(change),
+          undo: (change) => this.undoChange(change),
+        });
       }
     }
 
@@ -910,224 +894,6 @@ export class AssistantView extends ItemView {
     this.streamingEl?.remove();
     this.streamingEl = null;
     this.streamingText = "";
-  }
-
-  private renderChanges(bubble: HTMLElement, message: ChatMessage): void {
-    if (!message.changes?.length) {
-      return;
-    }
-
-    const container = bubble.createDiv({ cls: "ai-assistant-changes" });
-    const header = container.createDiv({
-      cls: "ai-assistant-changes-header",
-    });
-
-    header.createDiv({
-      cls: "ai-assistant-changes-title",
-      text: "Changes",
-    });
-
-    const pendingChanges = message.changes.filter(
-      (change) => change.status === "pending",
-    );
-    const session = this.plugin.history.getActiveSession();
-    const canRestore = session ? canRestoreCheckpoint(session, message) : false;
-
-    if (pendingChanges.length || canRestore) {
-      const bulkActions = header.createDiv({
-        cls: "ai-assistant-changes-actions",
-      });
-
-      if (pendingChanges.length) {
-        const acceptAll = bulkActions.createEl("button", {
-          text: "Accept all",
-          cls: "mod-cta",
-          attr: { type: "button" },
-        });
-        acceptAll.addEventListener("click", () => {
-          void this.acceptAllChanges(message);
-        });
-
-        const rejectAll = bulkActions.createEl("button", {
-          text: "Reject all",
-          attr: { type: "button" },
-        });
-        rejectAll.addEventListener("click", () => {
-          this.rejectAllChanges(message);
-        });
-      }
-
-      if (canRestore) {
-        const restore = bulkActions.createEl("button", {
-          text: "Restore",
-          attr: {
-            type: "button",
-            title: "Restore files to the state before this message",
-          },
-        });
-        restore.addEventListener("click", () => {
-          void this.restoreMessageCheckpoint(message);
-        });
-      }
-    }
-
-    for (const change of message.changes) {
-      const details = container.createEl("details", {
-        cls: "ai-assistant-change",
-      });
-
-      if (change.status === "pending") {
-        details.open = true;
-      }
-
-      const summary = details.createEl("summary", {
-        cls: "ai-assistant-change-summary",
-      });
-
-      const kind = change.kind ?? "edit";
-
-      summary.createSpan({
-        cls: "ai-assistant-change-path",
-        text: change.fromPath
-          ? `${change.fromPath} → ${change.path}`
-          : change.path,
-      });
-
-      const kindLabel = getChangeKindLabel(kind);
-
-      if (kindLabel) {
-        summary.createSpan({
-          cls: "ai-assistant-change-kind",
-          text: kindLabel,
-        });
-      }
-
-      if (change.binary || change.files?.some((file) => file.binary)) {
-        summary.createSpan({
-          cls: "ai-assistant-change-kind",
-          text: "binary",
-        });
-      }
-
-      if (kind === "delete-folder" || kind === "duplicate-folder") {
-        const fileCount = change.files?.length ?? 0;
-
-        if (fileCount > 0) {
-          const stats = summary.createSpan({
-            cls: "ai-assistant-change-stats",
-          });
-
-          stats.createSpan({
-            cls: `ai-assistant-change-stat ${kind === "delete-folder" ? "removed" : "added"}`,
-            text: `${fileCount} file${fileCount === 1 ? "" : "s"}`,
-          });
-        }
-      } else if (
-        kind !== "create-folder" &&
-        kind !== "move-file" &&
-        kind !== "move-folder" &&
-        !change.binary
-      ) {
-        const stats = summary.createSpan({
-          cls: "ai-assistant-change-stats",
-        });
-
-        stats.createSpan({
-          cls: "ai-assistant-change-stat added",
-          text: `+${change.additions}`,
-        });
-        stats.createSpan({
-          cls: "ai-assistant-change-stat removed",
-          text: `-${change.deletions}`,
-        });
-      }
-
-      if (change.status !== "pending") {
-        const statusLabel =
-          change.status === "accepted"
-            ? "Accepted"
-            : change.status === "reverted"
-              ? "Reverted"
-              : "Rejected";
-
-        summary.createSpan({
-          cls: `ai-assistant-change-status ${change.status}`,
-          text: statusLabel,
-        });
-      }
-
-      if (change.diff) {
-        const body = details.createDiv({ cls: "ai-assistant-change-body" });
-        this.renderDiff(body, change.diff);
-      }
-
-      const canReview = canApplyChange(change);
-      const canUndo = canUndoChange(change);
-
-      if (canReview || canUndo) {
-        const actions = details.createDiv({
-          cls: "ai-assistant-change-actions",
-        });
-
-        if (canReview) {
-          const accept = actions.createEl("button", {
-            text: "Accept",
-            cls: "mod-cta",
-            attr: { type: "button" },
-          });
-          accept.addEventListener("click", () => {
-            void this.acceptChange(change);
-          });
-
-          const reject = actions.createEl("button", {
-            text: "Reject",
-            attr: { type: "button" },
-          });
-          reject.addEventListener("click", () => {
-            this.rejectChange(change);
-          });
-        }
-
-        if (canUndo) {
-          const undo = actions.createEl("button", {
-            text: "Undo",
-            attr: { type: "button" },
-          });
-          undo.addEventListener("click", () => {
-            void this.undoChange(change);
-          });
-        }
-      }
-    }
-  }
-
-  private renderDiff(container: HTMLElement, diff: string): void {
-    let inHunk = false;
-
-    for (const line of diff.split("\n")) {
-      if (!inHunk) {
-        if (!line.startsWith("@@")) {
-          continue;
-        }
-
-        inHunk = true;
-      }
-
-      let cls = "context";
-
-      if (line.startsWith("@@")) {
-        cls = "hunk";
-      } else if (line.startsWith("+")) {
-        cls = "added";
-      } else if (line.startsWith("-")) {
-        cls = "removed";
-      }
-
-      container.createDiv({
-        cls: `ai-assistant-diff-line ${cls}`,
-        text: line || " ",
-      });
-    }
   }
 
   private async acceptChange(change: FileChange): Promise<void> {
