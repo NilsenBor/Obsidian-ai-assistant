@@ -1,13 +1,11 @@
+import type { ProviderRequest } from "./endpoint";
 import type {
-  ChatRequest,
   ChatResponse,
   ProviderMessage,
   ToolCall,
 } from "../types";
 import {
   generateToolCallId,
-  getBaseUrl,
-  getProviderProfile,
   getSystemPrompt,
   parseDataUrl,
   parseToolArguments,
@@ -141,50 +139,17 @@ function toGeminiSchema(value: unknown): unknown {
   return result;
 }
 
-function buildGeminiUrl(settings: ChatRequest["settings"]): string {
-  const model = getProviderProfile(settings)
-    .model.trim()
-    .replace(/^models\//, "");
-  const baseUrl = getBaseUrl(
-    settings,
-    "https://generativelanguage.googleapis.com/v1beta",
-  );
-  let url: string;
-
-  if (/:generateContent(\?|$)/.test(baseUrl)) {
-    url = baseUrl.replace(/:generateContent/, ":streamGenerateContent");
-  } else if (/:streamGenerateContent(\?|$)/.test(baseUrl)) {
-    url = baseUrl;
-  } else if (/\/v1(beta)?$/.test(baseUrl)) {
-    url = `${baseUrl}/models/${model}:streamGenerateContent`;
-  } else {
-    url = `${baseUrl}/v1beta/models/${model}:streamGenerateContent`;
-  }
-
-  if (!/[?&]alt=/.test(url)) {
-    url += url.includes("?") ? "&alt=sse" : "?alt=sse";
-  }
-
-  return url;
-}
-
 export async function requestGemini({
   settings,
-  apiKey,
+  apiKey: key,
+  url,
   messages,
   tools,
   activeFilePath,
   contextSummary,
   signal,
   onText,
-}: ChatRequest): Promise<ChatResponse> {
-  const key = apiKey.trim();
-
-  if (!key) {
-    throw new Error("Set an API key in Settings → AI Assistant.");
-  }
-
-  const url = buildGeminiUrl(settings);
+}: ProviderRequest): Promise<ChatResponse> {
   const systemPrompt = getSystemPrompt(
     settings,
     Boolean(tools?.length),

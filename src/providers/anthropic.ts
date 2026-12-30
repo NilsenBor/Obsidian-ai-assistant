@@ -1,12 +1,10 @@
+import type { ProviderRequest } from "./endpoint";
 import type {
-  ChatRequest,
   ChatResponse,
   ProviderMessage,
   ToolCall,
 } from "../types";
 import {
-  getBaseUrl,
-  getProviderProfile,
   getSystemPrompt,
   parseDataUrl,
   parseToolArguments,
@@ -107,31 +105,16 @@ function toAnthropicMessages(
 
 export async function requestAnthropic({
   settings,
-  apiKey,
+  apiKey: key,
+  url,
+  model,
   messages,
   tools,
   activeFilePath,
   contextSummary,
   signal,
   onText,
-}: ChatRequest): Promise<ChatResponse> {
-  const key = apiKey.trim();
-
-  if (!key) {
-    throw new Error("Set an API key in Settings → AI Assistant.");
-  }
-
-  const baseUrl = getBaseUrl(settings, "https://api.anthropic.com");
-  let url: string;
-
-  if (baseUrl.endsWith("/messages")) {
-    url = baseUrl;
-  } else if (baseUrl.endsWith("/v1")) {
-    url = `${baseUrl}/messages`;
-  } else {
-    url = `${baseUrl}/v1/messages`;
-  }
-
+}: ProviderRequest): Promise<ChatResponse> {
   const systemPrompt = getSystemPrompt(
     settings,
     Boolean(tools?.length),
@@ -139,7 +122,7 @@ export async function requestAnthropic({
     contextSummary,
   );
   const body: Record<string, unknown> = {
-    model: getProviderProfile(settings).model.trim(),
+    model,
     max_tokens: 4096,
     messages: toAnthropicMessages(messages),
     stream: true,

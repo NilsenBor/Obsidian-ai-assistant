@@ -6,11 +6,17 @@ import {
 } from "obsidian";
 import type AiAssistantPlugin from "../main";
 import {
-  PROVIDER_LABELS,
+  PROVIDERS,
+  isProviderType,
   PROVIDER_TYPES,
   type ProviderProfile,
-  type ProviderType,
 } from "../types";
+import {
+  normalizeNumber,
+  NUMBER_LIMITS,
+  updateModels,
+  type NumberSetting,
+} from "./configuration";
 
 export class AiAssistantSettingTab extends PluginSettingTab {
   plugin: AiAssistantPlugin;
@@ -24,8 +30,9 @@ export class AiAssistantSettingTab extends PluginSettingTab {
     const { containerEl } = this;
     containerEl.empty();
 
-    const profile =
-      this.plugin.settings.providers[this.plugin.settings.provider];
+    const { provider } = this.plugin.settings;
+    const profile = this.plugin.settings.providers[provider];
+    const defaults = PROVIDERS[provider];
     let modelDropdown: DropdownComponent | null = null;
 
     new Setting(containerEl).setName("Provider").setHeading();
@@ -34,14 +41,15 @@ export class AiAssistantSettingTab extends PluginSettingTab {
       .setName("API provider")
       .setDesc("The request format used by the API.")
       .addDropdown((dropdown) => {
-        for (const [value, label] of Object.entries(PROVIDER_LABELS)) {
-          dropdown.addOption(value, label);
+        for (const value of PROVIDER_TYPES) {
+          dropdown.addOption(value, PROVIDERS[value].label);
         }
 
         dropdown
           .setValue(this.plugin.settings.provider)
           .onChange(async (value) => {
-            this.plugin.settings.provider = value as ProviderType;
+            if (!isProviderType(value)) return;
+            this.plugin.settings.provider = value;
             await this.plugin.saveSettings();
             this.display();
           });
@@ -51,7 +59,7 @@ export class AiAssistantSettingTab extends PluginSettingTab {
 
     for (const provider of PROVIDER_TYPES) {
       new Setting(containerEl)
-        .setName(`${PROVIDER_LABELS[provider]} API key`)
+        .setName(`${PROVIDERS[provider].label} API key`)
         .setDesc("Stored in Obsidian's encrypted secret storage.")
         .addText((text) => {
           text.inputEl.type = "password";
@@ -71,7 +79,7 @@ export class AiAssistantSettingTab extends PluginSettingTab {
       .setDesc("The API endpoint for the selected provider.")
       .addText((text) => {
         text
-          .setPlaceholder("https://api.openai.com/v1")
+          .setPlaceholder(defaults.baseUrl)
           .setValue(profile.baseUrl)
           .onChange(async (value) => {
             profile.baseUrl = value.trim();
@@ -89,18 +97,12 @@ export class AiAssistantSettingTab extends PluginSettingTab {
         text.inputEl.rows = 4;
         text.inputEl.addClass("ai-assistant-setting-textarea");
         text
-          .setPlaceholder("gpt-4o-mini\ngpt-4o")
+          .setPlaceholder(defaults.model)
           .setValue(profile.models.join("\n"))
           .onChange(async (value) => {
-            const models = parseModelList(value);
-            profile.models = models;
-
-            if (!models.includes(profile.model)) {
-              profile.model = models[0] ?? "";
-            }
-
-            await this.plugin.saveSettings();
+            updateModels(profile, value);
             this.fillModelDropdown(modelDropdown, profile);
+            await this.plugin.saveSettings();
           });
       });
 
@@ -118,155 +120,39 @@ export class AiAssistantSettingTab extends PluginSettingTab {
 
     new Setting(containerEl).setName("Requests").setHeading();
 
-    new Setting(containerEl)
-      .setName("Request timeout (seconds)")
-      .setDesc("How long to wait for a provider response before timing out.")
-      .addText((text) => {
-        text.inputEl.type = "number";
-        text.inputEl.min = "1";
-        text.inputEl.step = "1";
-        text
-          .setValue(String(this.plugin.settings.requestTimeoutSeconds))
-          .onChange(async (value) => {
-            if (!value.trim()) {
-              return;
-            }
+    this.addNumberSetting(
+      "requestTimeoutSeconds",
+      "Request timeout (seconds)",
+      "How long to wait for a provider response before timing out.",
+    );
 
-            const timeout = Number(value);
-
-            if (!Number.isFinite(timeout)) {
-              return;
-            }
-
-            this.plugin.settings.requestTimeoutSeconds = Math.max(
-              1,
-              Math.round(timeout),
-            );
-            await this.plugin.saveSettings();
-          });
-      });
-
-    new Setting(containerEl)
-      .setName("Retries")
-      .setDesc("How many times to retry a failed request before giving up.")
-      .addText((text) => {
-        text.inputEl.type = "number";
-        text.inputEl.min = "0";
-        text.inputEl.step = "1";
-        text
-          .setValue(String(this.plugin.settings.requestRetries))
-          .onChange(async (value) => {
-            if (!value.trim()) {
-              return;
-            }
-
-            const retries = Number(value);
-
-            if (!Number.isFinite(retries)) {
-              return;
-            }
-
-            this.plugin.settings.requestRetries = Math.max(
-              0,
-              Math.round(retries),
-            );
-            await this.plugin.saveSettings();
-          });
-      });
+    this.addNumberSetting(
+      "requestRetries",
+      "Retries",
+      "How many times to retry a failed request before giving up.",
+    );
 
     new Setting(containerEl).setName("Context").setHeading();
 
-    new Setting(containerEl)
-      .setName("Context window (tokens)")
-      .setDesc(
-        "Estimated chat budget including instructions, tools, attachments and space for the reply. Older messages may be summarized and long tool results shortened. If the latest request cannot fit, increase this limit.",
-      )
-      .addText((text) => {
-        text.inputEl.type = "number";
-        text.inputEl.min = "1000";
-        text.inputEl.step = "1000";
-        text
-          .setValue(String(this.plugin.settings.contextWindowTokens))
-          .onChange(async (value) => {
-            if (!value.trim()) {
-              return;
-            }
-
-            const tokens = Number(value);
-
-            if (!Number.isFinite(tokens)) {
-              return;
-            }
-
-            this.plugin.settings.contextWindowTokens = Math.max(
-              1000,
-              Math.round(tokens),
-            );
-            await this.plugin.saveSettings();
-          });
-      });
+    this.addNumberSetting(
+      "contextWindowTokens",
+      "Context window (tokens)",
+      "Estimated chat budget including instructions, tools, attachments and space for the reply. Older messages may be summarized and long tool results shortened. If the latest request cannot fit, increase this limit.",
+    );
 
     new Setting(containerEl).setName("Storage").setHeading();
 
-    new Setting(containerEl)
-      .setName("Max snapshot size (KB)")
-      .setDesc(
-        "Maximum content snapshot stored for a file change. Operations whose snapshot would be larger are rejected so Undo and checkpoints remain reliable.",
-      )
-      .addText((text) => {
-        text.inputEl.type = "number";
-        text.inputEl.min = "64";
-        text.inputEl.step = "64";
-        text
-          .setValue(String(this.plugin.settings.maxSnapshotSizeKb))
-          .onChange(async (value) => {
-            if (!value.trim()) {
-              return;
-            }
+    this.addNumberSetting(
+      "maxSnapshotSizeKb",
+      "Max snapshot size (KB)",
+      "Maximum content snapshot stored for a file change. Operations whose snapshot would be larger are rejected so Undo and checkpoints remain reliable.",
+    );
 
-            const size = Number(value);
-
-            if (!Number.isFinite(size)) {
-              return;
-            }
-
-            this.plugin.settings.maxSnapshotSizeKb = Math.max(
-              64,
-              Math.round(size),
-            );
-            await this.plugin.saveSettings();
-          });
-      });
-
-    new Setting(containerEl)
-      .setName("Max history size (MB)")
-      .setDesc(
-        "Maximum saved chat history size. When exceeded, images are dropped first and the oldest chats are removed while keeping the active chat.",
-      )
-      .addText((text) => {
-        text.inputEl.type = "number";
-        text.inputEl.min = "1";
-        text.inputEl.step = "1";
-        text
-          .setValue(String(this.plugin.settings.maxHistorySizeMb))
-          .onChange(async (value) => {
-            if (!value.trim()) {
-              return;
-            }
-
-            const size = Number(value);
-
-            if (!Number.isFinite(size)) {
-              return;
-            }
-
-            this.plugin.settings.maxHistorySizeMb = Math.max(
-              1,
-              Math.round(size),
-            );
-            await this.plugin.saveSettings();
-          });
-      });
+    this.addNumberSetting(
+      "maxHistorySizeMb",
+      "Max history size (MB)",
+      "Maximum saved chat history size. When exceeded, images are dropped first and the oldest chats are removed while keeping the active chat.",
+    );
 
     new Setting(containerEl).setName("Instructions").setHeading();
 
@@ -317,6 +203,23 @@ export class AiAssistantSettingTab extends PluginSettingTab {
       });
   }
 
+  private addNumberSetting(key: NumberSetting, name: string, description: string): void {
+    const { min, step } = NUMBER_LIMITS[key];
+    new Setting(this.containerEl)
+      .setName(name)
+      .setDesc(description)
+      .addText((text) => {
+        text.inputEl.type = "number";
+        text.inputEl.min = String(min);
+        text.inputEl.step = String(step);
+        text.setValue(String(this.plugin.settings[key])).onChange(async (raw) => {
+          if (!raw.trim() || !Number.isFinite(Number(raw))) return;
+          this.plugin.settings[key] = normalizeNumber(key, Number(raw));
+          await this.plugin.saveSettings();
+        });
+      });
+  }
+
   private fillModelDropdown(
     dropdown: DropdownComponent | null,
     profile: ProviderProfile,
@@ -334,10 +237,6 @@ export class AiAssistantSettingTab extends PluginSettingTab {
       return;
     }
 
-    if (!profile.models.includes(profile.model)) {
-      profile.model = profile.models[0];
-    }
-
     dropdown.setDisabled(false);
 
     for (const model of profile.models) {
@@ -346,15 +245,4 @@ export class AiAssistantSettingTab extends PluginSettingTab {
 
     dropdown.setValue(profile.model);
   }
-}
-
-function parseModelList(value: string): string[] {
-  return [
-    ...new Set(
-      value
-        .split(/\r?\n/)
-        .map((model) => model.trim())
-        .filter(Boolean),
-    ),
-  ];
 }

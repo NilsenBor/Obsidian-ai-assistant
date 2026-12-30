@@ -1,14 +1,10 @@
+import type { ProviderRequest } from "./endpoint";
 import type {
-  ChatRequest,
   ChatResponse,
   ProviderMessage,
   ToolCall,
 } from "../types";
-import {
-  getBaseUrl,
-  getProviderProfile,
-  getSystemPrompt,
-} from "./shared";
+import { getSystemPrompt } from "./shared";
 import { postSse } from "./http";
 import {
   checkProviderError,
@@ -74,24 +70,18 @@ function toOpenAiMessages(messages: ProviderMessage[]): unknown[] {
 
 export async function requestOpenAi({
   settings,
-  apiKey,
+  apiKey: key,
+  url,
+  model,
   messages,
   tools,
   activeFilePath,
   contextSummary,
   signal,
   onText,
-}: ChatRequest): Promise<ChatResponse> {
-  const baseUrl = getBaseUrl(settings, "https://api.openai.com/v1");
-  const url = baseUrl.endsWith("/chat/completions")
-    ? baseUrl
-    : `${baseUrl}/chat/completions`;
+}: ProviderRequest): Promise<ChatResponse> {
   const headers: Record<string, string> = {};
-  const key = apiKey.trim();
-
-  if (key) {
-    headers.Authorization = `Bearer ${key}`;
-  }
+  if (key) headers.Authorization = `Bearer ${key}`;
 
   const systemPrompt = getSystemPrompt(
     settings,
@@ -104,7 +94,7 @@ export async function requestOpenAi({
     ...toOpenAiMessages(messages),
   ];
   const body: Record<string, unknown> = {
-    model: getProviderProfile(settings).model.trim(),
+    model,
     messages: apiMessages,
     stream: true,
   };

@@ -1,4 +1,5 @@
 import type { App } from "obsidian";
+import { snapshotSettings } from "../types";
 import { requestChat } from "../providers";
 import { getSystemPrompt } from "../providers/shared";
 import { HttpError } from "../providers/http";
@@ -52,12 +53,14 @@ export interface FileAgentTurnResult {
 export async function runFileAgentTurn(
   options: FileAgentTurnOptions,
 ): Promise<FileAgentTurnResult> {
+  // Keep the endpoint and model paired with the key for the entire tool loop.
+  const settings = snapshotSettings(options.settings);
   const staging = new FileEditStaging(
     options.app,
-    options.settings.maxSnapshotSizeKb * 1024,
+    settings.maxSnapshotSizeKb * 1024,
   );
   const turn: ProviderMessage[] = [];
-  const systemPrompt = getSystemPrompt(options.settings, true, options.activeFilePath);
+  const systemPrompt = getSystemPrompt(settings, true, options.activeFilePath);
   let finalText = "";
 
   for (let step = 0; step < MAX_TOOL_STEPS; step += 1) {
@@ -73,7 +76,7 @@ export async function runFileAgentTurn(
       context = prepareAgentContext(
         options.messages,
         turn,
-        options.settings.contextWindowTokens,
+        settings.contextWindowTokens,
         systemPrompt,
         TOOL_TOKENS,
       );
@@ -86,7 +89,7 @@ export async function runFileAgentTurn(
     }
 
     const request = {
-      settings: options.settings,
+      settings,
       apiKey: options.apiKey,
       messages: context.messages,
       activeFilePath: options.activeFilePath,
