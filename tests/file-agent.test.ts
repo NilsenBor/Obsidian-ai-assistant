@@ -95,6 +95,23 @@ describe("file agent", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    [401, "Invalid API key"],
+    [400, "Invalid model"],
+    [429, "Rate limit exceeded"],
+  ] as const)("does not retry HTTP %i as plain chat", async (status, message) => {
+    const fetchMock = vi.fn(async () => textResponse(message, status));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(runFileAgentTurn({
+      app: createApp({}),
+      settings: { ...createDefaultSettings(), requestRetries: 0 },
+      apiKey: "test-key",
+      messages: [{ role: "user", text: "Hello" }],
+    })).rejects.toThrow(message);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("falls back to plain chat when tools are not supported", async () => {
     const files = {};
     const calls: any[] = [];
