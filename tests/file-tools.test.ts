@@ -1,10 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { TFile } from "obsidian";
-import {
-  FILE_TOOLS,
-  FileEditStaging,
-  executeFileTool,
-} from "../src/agent/file-tools";
+import { executeFileTool } from "../src/agent/file-tools";
+import { FileEditStaging } from "../src/agent/file-edit-staging";
+import { FILE_TOOLS } from "../src/agent/file-tool-definitions";
 import type { ToolCall } from "../src/types";
 import { VaultIndex } from "../src/agent/vault-index";
 import { createTestVault } from "./helpers/vault";
@@ -531,6 +529,38 @@ describe("file tools", () => {
     expect(duplicated.ok).toBe(false);
     expect(duplicated.ok ? "" : duplicated.error).toContain("exceeds the limit");
     expect(staging.getChanges()).toEqual([]);
+  });
+
+  it("shares the snapshot budget across nested folders before reading attachments", async () => {
+    const { app } = createTestVault({
+      "Notes/A.md": "📝",
+      "Notes/Media/photo.png": "12345",
+    });
+    const readBinary = vi.spyOn(app.vault, "readBinary");
+    const staging = new FileEditStaging(app, 8);
+
+    expect((await staging.deleteFolder("Notes", true)).ok).toBe(false);
+    expect((await staging.duplicateFolder("Notes", "Copy")).ok).toBe(false);
+    expect(readBinary).not.toHaveBeenCalled();
+    expect(staging.getChanges()).toEqual([]);
+  });
+
+  it("checks actual content when file metadata understates the size", async () => {
+    const { app } = createTestVault({ "Notes/A.md": "a" });
+    vi.spyOn(app.vault, "read").mockResolvedValue("longer than expected");
+    const staging = new FileEditStaging(app, 4);
+
+    expect((await staging.deleteFolder("Notes", true)).ok).toBe(false);
+    expect(staging.getChanges()).toEqual([]);
+  });
+
+  it("counts binary bytes without base64 padding at the snapshot limit", async () => {
+    const { app } = createTestVault({ "Media/icon.png": "abcd" });
+    const file = new FileEditStaging(app, 4);
+    const folder = new FileEditStaging(app, 4);
+
+    expect((await file.duplicateFile("Media/icon.png", "copy.png")).ok).toBe(true);
+    expect((await folder.duplicateFolder("Media", "Copy")).ok).toBe(true);
   });
 
   it("rejects folder snapshots above the configured limit", async () => {

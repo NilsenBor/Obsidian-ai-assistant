@@ -1,5 +1,5 @@
 import { createPatch, diffLines } from "diff";
-import type { FileChange, FileChangeKind } from "../types";
+import type { FileChange, FileChangeKind, FileSnapshot } from "../types";
 
 export function createFileChange(
   path: string,
@@ -39,7 +39,7 @@ export function createFileChange(
 export function createFolderChange(
   path: string,
   kind: "create-folder" | "delete-folder" | "duplicate-folder",
-  files?: { path: string; content: string; binary?: boolean }[],
+  files?: FileSnapshot[],
   folders?: string[],
   fromPath?: string,
 ): FileChange {
