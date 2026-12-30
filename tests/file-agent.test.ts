@@ -28,6 +28,44 @@ afterEach(() => {
 });
 
 describe("file agent", () => {
+  it("keeps the original endpoint, model and credential across a tool turn", async () => {
+    const settings = createDefaultSettings();
+    const profile = settings.providers.openai;
+    profile.baseUrl = "https://original.example/v1";
+    profile.model = "original";
+    const fetchMock = vi.fn().mockImplementationOnce(async () => {
+      settings.provider = "anthropic";
+      profile.baseUrl = "https://changed.example";
+      profile.model = "changed";
+      return sseResponse([openAiEvent({
+        tool_calls: [{
+          index: 0,
+          id: "one",
+          type: "function",
+          function: { name: "read_file", arguments: '{"path":"A.md"}' },
+        }],
+      }), DONE]);
+    });
+    fetchMock.mockResolvedValue(sseResponse([openAiEvent({ content: "Ok" }), DONE]));
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await runFileAgentTurn({
+      app: createApp({ "A.md": "note" }),
+      settings,
+      apiKey: "original-key",
+      messages: [{ role: "user", text: "Read A" }],
+    });
+
+    expect(result.text).toBe("Ok");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "https://original.example/v1/chat/completions",
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: "Bearer original-key" }),
+        body: expect.stringContaining('"model":"original"'),
+      }),
+    );
+  });
+
   it("rebalances tool results on successive requests without losing call IDs", async () => {
     const settings = createDefaultSettings();
     settings.contextWindowTokens = 6000;
