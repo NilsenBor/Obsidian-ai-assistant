@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   applyFileChange,
   applyPendingChanges,
@@ -14,6 +14,100 @@ import { FileEditStaging } from "../src/agent/file-edit-staging";
 import { createTestVault } from "./helpers/vault";
 
 describe("file change actions", () => {
+  it("rejects concurrent writes and releases the lock after a conflict", async () => {
+    const { app, files } = createTestVault({ "A.md": "manual" });
+    const stale = createFileChange("A.md", "old", "lost");
+    const edit = createFileChange("A.md", "manual", "updated");
+    const first = applyFileChange(app, stale);
+    const second = await applyFileChange(app, edit);
+
+    expect(second.message).toContain("in progress");
+    expect((await first).ok).toBe(false);
+    expect(files.get("A.md")).toBe("manual");
+    expect((await applyFileChange(app, edit)).ok).toBe(true);
+  });
+
+  it("rolls back in reverse order and stops on the first conflict", async () => {
+    const { app, files } = createTestVault({ "A.md": "a" });
+    const changes = [
+      createFileChange("A.md", "a", "b"),
+      createFileChange("A.md", "b", "c"),
+      createFileChange("A.md", "stale", "d"),
+      createFileChange("B.md", "", "b", "create"),
+    ];
+    const result = await applyPendingChanges(app, changes);
+    expect(result.applied).toBe(0);
+    expect(result.firstError).toContain("changed");
+    expect(files.get("A.md")).toBe("a");
+    expect(files.has("B.md")).toBe(false);
+    expect(changes.every((change) => change.status === "pending")).toBe(true);
+  });
+
+  it("reports incomplete rollback without overwriting a concurrent edit", async () => {
+    const { app, files } = createTestVault({ "A.md": "a" });
+    const edit = createFileChange("A.md", "a", "b");
+    vi.spyOn(app.vault, "create").mockImplementationOnce(async () => {
+      files.set("A.md", "manual");
+      throw new Error("Write failed");
+    });
+    const result = await applyPendingChanges(app, [
+      edit, createFileChange("B.md", "", "b", "create"),
+    ]);
+    expect(result.firstError).toContain("Rollback failed");
+    expect(result.applied).toBe(1);
+    expect(edit.status).toBe("accepted");
+    expect(files.get("A.md")).toBe("manual");
+  });
+
+  it("rejects unsafe paths and missing or out-of-scope folder snapshots", async () => {
+    const { app, files } = createTestVault({ "Folder/A.md": "a" });
+    const changes = [
+      createFileChange(".obsidian/config", "", "data", "create"),
+      createMoveChange("B.md", "../A.md", "move-file"),
+      createFolderChange("Folder", "delete-folder"),
+      createFolderChange("Copy", "duplicate-folder",
+        [{ path: "Outside.md", content: "x" }], ["Copy"]),
+      createFolderChange("Folder", "create-folder"),
+    ];
+    for (const change of changes) {
+      expect((await applyFileChange(app, change)).ok).toBe(false);
+    }
+    expect([...files.keys()]).toEqual(["Folder/A.md"]);
+  });
+
+  it("preserves new files added while checking a folder for deletion", async () => {
+    const { app, files } = createTestVault({ "Folder/A.md": "a" });
+    const change = createFolderChange("Folder", "delete-folder",
+      [{ path: "Folder/A.md", content: "a" }], ["Folder"]);
+    vi.spyOn(app.vault, "read").mockImplementationOnce(async () => {
+      await app.vault.create("Folder/New.md", "manual");
+      return "a";
+    });
+    expect((await applyFileChange(app, change)).ok).toBe(false);
+    expect(files.get("Folder/New.md")).toBe("manual");
+  });
+
+  it.each([true, false])("cleans up a partial folder copy unless edited (%s)", async (edited) => {
+    const { app, files, folderObjects } = createTestVault();
+    const change = createFolderChange("Copy", "duplicate-folder", [
+      { path: "Copy/A.md", content: "a" },
+      { path: "Copy/B.md", content: "b" },
+    ], ["Copy"]);
+    const create = app.vault.create.bind(app.vault);
+    vi.spyOn(app.vault, "create").mockImplementation(async (path, content) => {
+      if (path === "Copy/A.md") return create(path, content);
+      if (edited) files.set("Copy/A.md", "manual");
+      throw new Error("Disk full");
+    });
+
+    const result = await applyFileChange(app, change);
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("Disk full");
+    expect(change.status).toBe("pending");
+    expect(folderObjects.has("Copy")).toBe(edited);
+    expect(files.get("Copy/A.md")).toBe(edited ? "manual" : undefined);
+  });
+
   it("keeps the proposal state unchanged on invalid transitions and conflicts", async () => {
     const { app, files } = createTestVault({ "Note.md": "old" });
     const change = createFileChange("Note.md", "old", "new");

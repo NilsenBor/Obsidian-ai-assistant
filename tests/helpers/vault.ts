@@ -155,6 +155,14 @@ export function createTestVault(
       async readBinary(file: TFile) {
         return new TextEncoder().encode(files.get(file.path) ?? "").buffer;
       },
+      async process(file: TFile, update: (current: string) => string) {
+        const current = files.get(file.path);
+        if (current === undefined) throw new Error("Missing file");
+        const next = update(current);
+        files.set(file.path, next);
+        file.stat.size = new TextEncoder().encode(next).byteLength;
+        return next;
+      },
       async modify(file: TFile, content: string) {
         files.set(file.path, content);
         file.stat.size = new TextEncoder().encode(content).byteLength;

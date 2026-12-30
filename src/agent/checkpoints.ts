@@ -1,6 +1,6 @@
 import type { App } from "obsidian";
 import type { ChatMessage, ChatSession, FileChange } from "../types";
-import { applyFileChange, undoFileChange } from "./change-actions";
+import { withChangeLock, type RunChange } from "./change-actions";
 
 export interface CheckpointRestoreResult {
   ok: boolean;
@@ -40,6 +40,18 @@ export async function restoreCheckpoint(
   session: ChatSession,
   target: ChatMessage,
 ): Promise<CheckpointRestoreResult> {
+  return withChangeLock<CheckpointRestoreResult>(
+    app,
+    (error) => ({ ok: false, reverted: 0, cleared: 0, error }),
+    (run) => restoreChanges(run, session, target),
+  );
+}
+
+async function restoreChanges(
+  run: RunChange,
+  session: ChatSession,
+  target: ChatMessage,
+): Promise<CheckpointRestoreResult> {
   const targetIndex = session.messages.indexOf(target);
 
   if (targetIndex === -1) {
@@ -64,10 +76,10 @@ export async function restoreCheckpoint(
       const change = changes[changeIndex];
 
       if (change.status === "accepted") {
-        const result = await undoFileChange(app, change);
+        const result = await run(change, "undo");
 
         if (!result.ok) {
-          const rollbackError = await rollbackRestore(app, operations);
+          const rollbackError = await rollbackRestore(run, operations);
           return {
             ok: false,
             reverted: 0,
@@ -104,7 +116,7 @@ export async function restoreCheckpoint(
 }
 
 async function rollbackRestore(
-  app: App,
+  run: RunChange,
   operations: RestoreOperation[],
 ): Promise<string | null> {
   let firstError: string | null = null;
@@ -115,7 +127,7 @@ async function rollbackRestore(
       continue;
     }
 
-    const result = await applyFileChange(app, operation.change);
+    const result = await run(operation.change, "apply");
 
     if (!result.ok && !firstError) {
       firstError = result.message;
