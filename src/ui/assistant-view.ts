@@ -1,11 +1,9 @@
-import { renderChanges } from "./change-list";
 import {
   Component,
   ItemView,
   MarkdownRenderer,
   MarkdownView,
   Notice,
-  setIcon,
   TFile,
   type WorkspaceLeaf,
 } from "obsidian";
@@ -22,31 +20,19 @@ import {
 } from "../agent/checkpoints";
 import { runFileAgentTurn } from "../agent/file-agent";
 import { RequestCancelledError } from "../providers/http";
-import {
-  fileToDataUrl,
-  getImageFilesFromDataTransfer,
-  renderImagePreviews,
-} from "../utils/images";
-import {
-  createReferenceFromEditor,
-  createReferenceFromReadingContent,
-  formatReferenceLines,
-} from "../utils/chat-reference";
+import { renderChanges } from "./change-list";
+import { ChatComposer } from "./chat-composer";
+import { renderReferenceChips } from "./chat-references";
+import { iconButton } from "./icon-button";
 import { getVisibleMessages } from "./message-window";
-import type {
-  ChatMessage,
-  ChatReference,
-  FileChange,
-} from "../types";
+import type { ChatMessage, FileChange } from "../types";
 
 export const ASSISTANT_VIEW_TYPE = "ai-assistant-view";
 
 export class AssistantView extends ItemView {
-  private plugin: AiAssistantPlugin;
+  private readonly plugin: AiAssistantPlugin;
   private markdownComponents: Component[] = [];
-  private pendingImages: string[] = [];
-  private pendingReferences: ChatReference[] = [];
-  private busy = false;
+  private composer: ChatComposer | null = null;
   private abortController: AbortController | null = null;
   private streamingText = "";
   private streamingEl: HTMLElement | null = null;
@@ -58,16 +44,14 @@ export class AssistantView extends ItemView {
   private acceptAllButtonEl: HTMLButtonElement | null = null;
   private summaryButtonEl: HTMLButtonElement | null = null;
   private messagesEl: HTMLElement | null = null;
-  private referencesEl: HTMLElement | null = null;
-  private attachmentsEl: HTMLElement | null = null;
-  private inputEl: HTMLTextAreaElement | null = null;
-  private sendButtonEl: HTMLButtonElement | null = null;
-  private attachButtonEl: HTMLButtonElement | null = null;
-  private fileInputEl: HTMLInputElement | null = null;
 
   constructor(leaf: WorkspaceLeaf, plugin: AiAssistantPlugin) {
     super(leaf);
     this.plugin = plugin;
+  }
+
+  private get busy(): boolean {
+    return this.abortController !== null;
   }
 
   getViewType(): string {
@@ -95,240 +79,42 @@ export class AssistantView extends ItemView {
     });
     this.chatSelectEl = chatSelect;
     chatSelect.addEventListener("change", () => {
-      this.plugin.history.setActive(chatSelect.value || null);
-      this.errorMessage = null;
-      this.pendingImages = [];
-      this.pendingReferences = [];
-      this.assistantHistoryLimit = 2;
-
-      if (this.inputEl) {
-        this.inputEl.value = "";
-      }
-
-      this.renderChatSelect();
-      this.renderMessages();
-      this.renderAttachments();
-      this.renderPendingReferences();
+      this.selectChat(chatSelect.value || null);
     });
+    this.summaryButtonEl = iconButton(
+      header, "Open chat summary", "file-text", () => void this.openChatSummary(),
+    );
+    this.acceptAllButtonEl = iconButton(
+      header, "Accept all pending changes", "check-check",
+      () => void this.acceptAllPendingChanges(),
+    );
+    this.newChatButtonEl = iconButton(
+      header, "New chat", "plus", () => this.selectChat(null),
+    );
+    this.deleteButtonEl = iconButton(
+      header, "Delete chat", "trash-2", () => this.deleteCurrentChat(),
+    );
 
-    const summaryButton = header.createEl("button", {
-      cls: "clickable-icon ai-assistant-icon-button",
-      attr: {
-        type: "button",
-        "aria-label": "Open chat summary",
-        title: "Open chat summary",
-      },
+    this.messagesEl = root.createDiv({ cls: "ai-assistant-messages" });
+    this.composer = new ChatComposer(root, {
+      app: this.app,
+      index: this.plugin.vaultIndex,
+      supportsImages: () => this.plugin.settings.supportsImages,
+      send: () => void this.send(),
+      stop: () => this.abortController?.abort(),
     });
-    setIcon(summaryButton, "file-text");
-    this.summaryButtonEl = summaryButton;
-    summaryButton.addEventListener("click", () => {
-      void this.openChatSummary();
-    });
-
-    const acceptAllButton = header.createEl("button", {
-      cls: "clickable-icon ai-assistant-icon-button",
-      attr: {
-        type: "button",
-        "aria-label": "Accept all pending changes",
-        title: "Accept all pending changes",
-      },
-    });
-    setIcon(acceptAllButton, "check-check");
-    this.acceptAllButtonEl = acceptAllButton;
-    acceptAllButton.addEventListener("click", () => {
-      void this.acceptAllPendingChanges();
-    });
-
-    const newChatButton = header.createEl("button", {
-      cls: "clickable-icon ai-assistant-icon-button",
-      attr: {
-        type: "button",
-        "aria-label": "New chat",
-        title: "New chat",
-      },
-    });
-    setIcon(newChatButton, "plus");
-    this.newChatButtonEl = newChatButton;
-    newChatButton.addEventListener("click", () => {
-      this.startNewChat();
-    });
-
-    const deleteButton = header.createEl("button", {
-      cls: "clickable-icon ai-assistant-icon-button",
-      attr: {
-        type: "button",
-        "aria-label": "Delete chat",
-        title: "Delete chat",
-      },
-    });
-    setIcon(deleteButton, "trash-2");
-    this.deleteButtonEl = deleteButton;
-    deleteButton.addEventListener("click", () => {
-      this.deleteCurrentChat();
-    });
-
-    const messages = root.createDiv({ cls: "ai-assistant-messages" });
-    this.messagesEl = messages;
-
-    const composer = root.createDiv({ cls: "ai-assistant-composer" });
-
-    const references = composer.createDiv({ cls: "ai-assistant-references" });
-    this.referencesEl = references;
-
-    const attachments = composer.createDiv({
-      cls: "ai-assistant-attachments",
-    });
-    this.attachmentsEl = attachments;
-
-    const inputShell = composer.createDiv({ cls: "ai-assistant-input-shell" });
-    const input = inputShell.createEl("textarea", {
-      cls: "ai-assistant-input",
-      attr: {
-        rows: "3",
-        placeholder:
-          "Ask anything… Paste copied file text to attach context",
-      },
-    });
-    this.inputEl = input;
-
-    input.addEventListener("keydown", (event) => {
-      if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-        event.preventDefault();
-        void this.send();
-      }
-    });
-
-    input.addEventListener("paste", (event) => {
-      const files = getImageFilesFromDataTransfer(event.clipboardData);
-
-      if (files.length) {
-        event.preventDefault();
-        void this.addImageFiles(files);
-        return;
-      }
-
-      const text = event.clipboardData?.getData("text/plain") ?? "";
-
-      if (!text) {
-        return;
-      }
-
-      const reference = this.findReferenceForPastedText(text);
-
-      if (reference) {
-        event.preventDefault();
-        this.pendingReferences.push(reference);
-        this.renderPendingReferences();
-        return;
-      }
-
-      if (this.plugin.vaultIndex.isReady()) {
-        const vaultReference = this.plugin.vaultIndex.findReference(text);
-
-        if (!vaultReference) {
-          return;
-        }
-
-        event.preventDefault();
-        this.pendingReferences.push(vaultReference);
-        this.renderPendingReferences();
-        return;
-      }
-
-      const start = input.selectionStart ?? input.value.length;
-      const end = input.selectionEnd ?? start;
-      event.preventDefault();
-      void this.handlePastedTextWithVaultIndex(text, start, end);
-    });
-
-    const actions = inputShell.createDiv({
-      cls: "ai-assistant-input-actions",
-    });
-
-    const attachButton = actions.createEl("button", {
-      cls: "clickable-icon ai-assistant-icon-button",
-      attr: {
-        type: "button",
-        "aria-label": "Attach image",
-        title: "Attach image",
-      },
-    });
-    setIcon(attachButton, "paperclip");
-    this.attachButtonEl = attachButton;
-    attachButton.addEventListener("click", () => {
-      this.fileInputEl?.click();
-    });
-
-    const fileInput = actions.createEl("input", {
-      cls: "ai-assistant-file-input",
-      attr: { type: "file", accept: "image/*" },
-    });
-    fileInput.multiple = true;
-    fileInput.style.display = "none";
-    this.fileInputEl = fileInput;
-    fileInput.addEventListener("change", () => {
-      const files = fileInput.files
-        ? Array.from(fileInput.files).filter((file) =>
-            file.type.startsWith("image/"),
-          )
-        : [];
-
-      fileInput.value = "";
-
-      if (files.length) {
-        void this.addImageFiles(files);
-      }
-    });
-
-    const sendButton = actions.createEl("button", {
-      cls: "ai-assistant-send-button",
-      attr: {
-        type: "button",
-        "aria-label": "Send",
-        title: "Send",
-      },
-    });
-    setIcon(sendButton, "send");
-    this.sendButtonEl = sendButton;
-    sendButton.addEventListener("click", () => {
-      if (this.busy) {
-        this.abortController?.abort();
-        return;
-      }
-
-      void this.send();
-    });
-
-    composer.addEventListener("dragover", (event) => {
-      if (event.dataTransfer?.types.includes("Files")) {
-        event.preventDefault();
-      }
-    });
-
-    composer.addEventListener("drop", (event) => {
-      const files = getImageFilesFromDataTransfer(event.dataTransfer);
-
-      if (!files.length) {
-        return;
-      }
-
-      event.preventDefault();
-      void this.addImageFiles(files);
-    });
-
-    this.updateBusyState();
     this.renderChatSelect();
     this.renderMessages();
-    this.renderAttachments();
-    this.renderPendingReferences();
-    void this.plugin.vaultIndex.ensureBuilt();
+    void this.plugin.vaultIndex.ensureBuilt().catch((error) => {
+      console.error("AI Assistant: could not build the vault index", error);
+    });
   }
 
   async onClose(): Promise<void> {
     this.abortController?.abort();
     this.abortController = null;
-    this.pendingImages = [];
-    this.pendingReferences = [];
+    this.composer?.reset();
+    this.composer = null;
     this.clearStreaming();
     this.unloadMarkdownComponents();
     await super.onClose();
@@ -342,25 +128,18 @@ export class AssistantView extends ItemView {
     this.markdownComponents = [];
   }
 
-  private startNewChat(): void {
-    if (this.busy) {
-      return;
-    }
+  private selectChat(id: string | null): void {
+    if (this.busy) return;
+    this.plugin.history.setActive(id);
+    this.resetChat();
+  }
 
-    this.plugin.history.setActive(null);
+  private resetChat(): void {
     this.errorMessage = null;
-    this.pendingImages = [];
-    this.pendingReferences = [];
     this.assistantHistoryLimit = 2;
-
-    if (this.inputEl) {
-      this.inputEl.value = "";
-    }
-
+    this.composer?.reset();
     this.renderChatSelect();
     this.renderMessages();
-    this.renderAttachments();
-    this.renderPendingReferences();
   }
 
   private deleteCurrentChat(): void {
@@ -379,19 +158,7 @@ export class AssistantView extends ItemView {
     }
 
     this.plugin.history.deleteSession(session.id);
-    this.errorMessage = null;
-    this.pendingImages = [];
-    this.pendingReferences = [];
-    this.assistantHistoryLimit = 2;
-
-    if (this.inputEl) {
-      this.inputEl.value = "";
-    }
-
-    this.renderChatSelect();
-    this.renderMessages();
-    this.renderAttachments();
-    this.renderPendingReferences();
+    this.resetChat();
   }
 
   private renderChatSelect(): void {
@@ -411,237 +178,6 @@ export class AssistantView extends ItemView {
 
     select.value = activeId ?? "";
     this.updateBusyState();
-  }
-
-  private async addImageFiles(files: File[]): Promise<void> {
-    if (!files.length) {
-      return;
-    }
-
-    if (!this.plugin.settings.supportsImages) {
-      new Notice("Image input is disabled in the AI Assistant settings.");
-      return;
-    }
-
-    for (const file of files) {
-      try {
-        this.pendingImages.push(await fileToDataUrl(file));
-      } catch (error) {
-        new Notice(
-          error instanceof Error ? error.message : "Could not read the image.",
-        );
-      }
-    }
-
-    this.renderAttachments();
-  }
-
-  private renderAttachments(): void {
-    if (!this.attachmentsEl) {
-      return;
-    }
-
-    renderImagePreviews(this.attachmentsEl, this.pendingImages, (index) => {
-      this.pendingImages.splice(index, 1);
-      this.renderAttachments();
-    });
-  }
-
-  private renderPendingReferences(): void {
-    if (!this.referencesEl) {
-      return;
-    }
-
-    this.referencesEl.empty();
-
-    if (!this.pendingReferences.length) {
-      return;
-    }
-
-    this.renderReferenceChips(
-      this.referencesEl,
-      this.pendingReferences,
-      (index) => {
-        this.pendingReferences.splice(index, 1);
-        this.renderPendingReferences();
-      },
-    );
-  }
-
-  private renderReferenceChips(
-    container: HTMLElement,
-    references: ChatReference[],
-    onRemove?: (index: number) => void,
-  ): void {
-    references.forEach((reference, index) => {
-      const chip = container.createDiv({
-        cls: "ai-assistant-reference-chip",
-      });
-      const open = chip.createEl("button", {
-        cls: "ai-assistant-reference-open",
-        attr: {
-          type: "button",
-          title: reference.path,
-        },
-      });
-      const icon = open.createSpan({
-        cls: "ai-assistant-reference-icon",
-      });
-
-      setIcon(icon, "file-text");
-      open.createSpan({
-        text: `${reference.name}:${formatReferenceLines(reference)}`,
-      });
-      open.addEventListener("click", () => {
-        void this.openReference(reference);
-      });
-
-      if (onRemove) {
-        const remove = chip.createEl("button", {
-          cls: "clickable-icon ai-assistant-reference-remove",
-          attr: {
-            type: "button",
-            "aria-label": "Remove context",
-            title: "Remove context",
-          },
-        });
-
-        setIcon(remove, "x");
-        remove.addEventListener("click", (event) => {
-          event.stopPropagation();
-          onRemove(index);
-        });
-      }
-    });
-  }
-
-  private findReferenceForPastedText(text: string): ChatReference | null {
-    if (!text.trim()) {
-      return null;
-    }
-
-    for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
-      const view = leaf.view;
-
-      if (!(view instanceof MarkdownView) || !view.file) {
-        continue;
-      }
-
-      const reference = createReferenceFromEditor(
-        view.file,
-        view.editor,
-        text,
-      );
-
-      if (reference) {
-        return reference;
-      }
-
-      if (view.getMode() === "preview") {
-        const readingReference = createReferenceFromReadingContent(
-          view.file,
-          view.getViewData(),
-          text,
-        );
-
-        if (readingReference) {
-          return readingReference;
-        }
-      }
-    }
-
-    return null;
-  }
-
-  private async handlePastedTextWithVaultIndex(
-    text: string,
-    start: number,
-    end: number,
-  ): Promise<void> {
-    await this.plugin.vaultIndex.ensureBuilt();
-
-    if (!this.inputEl?.isConnected) {
-      return;
-    }
-
-    const reference = this.plugin.vaultIndex.findReference(text);
-
-    if (reference) {
-      this.pendingReferences.push(reference);
-      this.renderPendingReferences();
-      return;
-    }
-
-    this.insertTextAtSelection(text, start, end);
-  }
-
-  private insertTextAtSelection(
-    text: string,
-    start: number,
-    end: number,
-  ): void {
-    if (!this.inputEl?.isConnected) {
-      return;
-    }
-
-    const length = this.inputEl.value.length;
-    const safeStart = Math.min(Math.max(0, start), length);
-    const safeEnd = Math.min(Math.max(safeStart, end), length);
-
-    this.inputEl.setRangeText(text, safeStart, safeEnd, "end");
-    this.inputEl.dispatchEvent(new Event("input", { bubbles: true }));
-    this.inputEl.focus();
-  }
-
-  private async openReference(reference: ChatReference): Promise<void> {
-    const file = this.app.vault.getAbstractFileByPath(reference.path);
-
-    if (!(file instanceof TFile)) {
-      new Notice(`File not found: ${reference.path}`);
-      return;
-    }
-
-    try {
-      const existing = this.app.workspace
-        .getLeavesOfType("markdown")
-        .find(
-          (leaf) =>
-            leaf.view instanceof MarkdownView &&
-            leaf.view.file?.path === reference.path,
-        );
-      const leaf = existing ?? this.app.workspace.getLeaf("tab");
-
-      await leaf.openFile(file, {
-        active: true,
-        eState: { line: Math.max(0, reference.startLine - 1) },
-      });
-      await this.app.workspace.revealLeaf(leaf);
-
-      if (leaf.view instanceof MarkdownView) {
-        const editor = leaf.view.editor;
-        const lineCount = editor.lineCount();
-
-        if (lineCount > 0) {
-          const start = Math.min(
-            Math.max(0, reference.startLine - 1),
-            lineCount - 1,
-          );
-          const end = Math.min(
-            Math.max(start, reference.endLine - 1),
-            lineCount - 1,
-          );
-          const from = { line: start, ch: 0 };
-          const to = { line: end, ch: editor.getLine(end).length };
-
-          editor.setSelection(from, to);
-          editor.scrollIntoView({ from, to }, true);
-        }
-      }
-    } catch (error) {
-      new Notice(
-        error instanceof Error ? error.message : String(error),
-      );
-    }
   }
 
   private renderMessages(preserveScroll = false): void {
@@ -693,7 +229,7 @@ export class AssistantView extends ItemView {
           cls: "ai-assistant-message-references",
         });
 
-        this.renderReferenceChips(references, message.references);
+        renderReferenceChips(this.app, references, message.references);
       }
 
       if (message.images?.length) {
@@ -786,23 +322,9 @@ export class AssistantView extends ItemView {
   }
 
   private async send(): Promise<void> {
-    if (this.busy || !this.inputEl) {
-      return;
-    }
-
-    const text = this.inputEl.value.trim();
-    const images = [...this.pendingImages];
-    const references = [...this.pendingReferences];
-
-    if (!text && !images.length && !references.length) {
-      new Notice("Write a prompt, attach an image, or paste file context.");
-      return;
-    }
-
-    if (images.length && !this.plugin.settings.supportsImages) {
-      new Notice("Image input is disabled in the AI Assistant settings.");
-      return;
-    }
+    if (this.busy || !this.composer) return;
+    const userMessage = this.composer.message();
+    if (!userMessage) return;
 
     let session = this.plugin.history.getActiveSession();
 
@@ -810,29 +332,16 @@ export class AssistantView extends ItemView {
       session = this.plugin.history.createSession();
     }
 
-    const userMessage: ChatMessage = {
-      role: "user",
-      text,
-      images: images.length ? images : undefined,
-      references: references.length ? references : undefined,
-    };
-
     this.plugin.history.appendMessage(session.id, userMessage);
     void this.plugin.chatSummaries.enqueue(session.id, userMessage);
 
-    this.inputEl.value = "";
-    this.pendingImages = [];
-    this.pendingReferences = [];
+    this.composer.reset();
     this.errorMessage = null;
-    this.busy = true;
     this.abortController = new AbortController();
     const signal = this.abortController.signal;
 
-    this.updateBusyState();
     this.renderChatSelect();
     this.renderMessages();
-    this.renderAttachments();
-    this.renderPendingReferences();
 
     try {
       const result = await runFileAgentTurn({
@@ -844,10 +353,11 @@ export class AssistantView extends ItemView {
         vaultIndex: this.plugin.vaultIndex,
         signal,
         onText: (delta) => {
-          this.appendStreamingText(delta);
+          if (!signal.aborted) this.appendStreamingText(delta);
         },
       });
 
+      if (signal.aborted) return;
       const assistantMessage: ChatMessage = {
         role: "assistant",
         text: result.text,
@@ -857,19 +367,21 @@ export class AssistantView extends ItemView {
       this.plugin.history.appendMessage(session.id, assistantMessage);
       void this.plugin.chatSummaries.enqueue(session.id, assistantMessage);
     } catch (error) {
-      if (error instanceof RequestCancelledError) {
+      if (this.abortController?.signal !== signal) return;
+      if (signal.aborted || error instanceof RequestCancelledError) {
         this.errorMessage = null;
       } else {
         this.errorMessage =
           error instanceof Error ? error.message : String(error);
       }
     } finally {
-      this.abortController = null;
-      this.clearStreaming();
-      this.busy = false;
-      this.updateBusyState();
-      this.renderChatSelect();
-      this.renderMessages();
+      // A closed or reopened view no longer owns this response.
+      if (this.abortController?.signal === signal) {
+        this.abortController = null;
+        this.clearStreaming();
+        this.renderChatSelect();
+        this.renderMessages();
+      }
     }
   }
 
@@ -1156,21 +668,7 @@ export class AssistantView extends ItemView {
       this.chatSelectEl.disabled = this.busy;
     }
 
-    if (this.sendButtonEl) {
-      this.sendButtonEl.disabled = false;
-      setIcon(this.sendButtonEl, this.busy ? "square" : "send");
-      this.sendButtonEl.classList.remove("is-loading");
-      this.sendButtonEl.setAttribute(
-        "aria-label",
-        this.busy ? "Stop" : "Send",
-      );
-      this.sendButtonEl.setAttribute("title", this.busy ? "Stop" : "Send");
-    }
-
-    if (this.attachButtonEl) {
-      this.attachButtonEl.disabled =
-        this.busy || !this.plugin.settings.supportsImages;
-    }
+    this.composer?.setBusy(this.busy);
 
     if (this.newChatButtonEl) {
       this.newChatButtonEl.disabled = this.busy;
