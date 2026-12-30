@@ -1,9 +1,11 @@
 import { TFile, TFolder, type App } from "obsidian";
-import type { FileChange, FileChangeKind } from "../types";
+import type { FileChange, FileChangeKind, FileSnapshot } from "../types";
 import {
   arrayBufferToBase64,
   base64ToArrayBuffer,
 } from "../utils/binary";
+import { validateChangePaths } from "./change-validation";
+import { getParentPath } from "./paths";
 
 export interface ChangeActionResult {
   ok: boolean;
@@ -51,54 +53,92 @@ function hasRequiredData(change: FileChange): boolean {
     case "delete":
       return change.before !== undefined;
     case "create-folder":
-    case "delete-folder":
       return true;
     case "move-file":
     case "move-folder":
       return change.fromPath !== undefined;
     case "duplicate-file":
       return change.after !== undefined;
+    case "delete-folder":
     case "duplicate-folder":
-      return true;
+      return change.files !== undefined && !!change.folders?.includes(change.path);
   }
 }
 
-export async function applyPendingChanges(
+const writing = new WeakSet<App["vault"]>();
+const BUSY = "Another file operation is in progress.";
+
+export function isWriting(app: App): boolean {
+  return writing.has(app.vault);
+}
+
+export type RunChange = (
+  change: FileChange,
+  action: "apply" | "undo",
+) => Promise<ChangeActionResult>;
+
+export async function withChangeLock<T>(
+  app: App,
+  busy: (message: string) => T,
+  operation: (run: RunChange) => Promise<T>,
+): Promise<T> {
+  if (isWriting(app)) return busy(BUSY);
+  writing.add(app.vault);
+  try {
+    return await operation((change, action) => runChange(app, change, action));
+  } finally {
+    writing.delete(app.vault);
+  }
+}
+
+export function applyPendingChanges(
   app: App,
   changes: FileChange[],
 ): Promise<ApplyPendingResult> {
-  let applied = 0;
-  let firstError: string | undefined;
+  return withChangeLock<ApplyPendingResult>(
+    app,
+    (firstError) => ({ applied: 0, firstError }),
+    async (run) => {
+      const applied: FileChange[] = [];
+      for (const change of changes) {
+        if (change.status !== "pending") continue;
+        const result = await run(change, "apply");
+        if (result.ok) {
+          applied.push(change);
+          continue;
+        }
 
-  for (const change of changes) {
-    if (change.status !== "pending") {
-      continue;
-    }
+        const failures: string[] = [];
+        for (const previous of applied.reverse()) {
+          const undo = await run(previous, "undo");
+          if (!undo.ok) failures.push(undo.message);
+        }
+        const detail = failures.length
+          ? ` Rollback failed: ${failures.join("; ")}`
+          : applied.length ? " Earlier changes were reverted." : "";
+        return { applied: failures.length, firstError: result.message + detail };
+      }
+      return { applied: applied.length };
+    },
+  );
+}
 
-    const result = await applyFileChange(app, change);
-
-    if (result.ok) {
-      applied += 1;
-    } else if (!firstError) {
-      firstError = result.message;
-    }
-  }
-
-  return { applied, firstError };
+function busyResult(message: string): ChangeActionResult {
+  return { ok: false, message };
 }
 
 export function applyFileChange(
   app: App,
   change: FileChange,
 ): Promise<ChangeActionResult> {
-  return runChange(app, change, "apply");
+  return withChangeLock(app, busyResult, (run) => run(change, "apply"));
 }
 
 export function undoFileChange(
   app: App,
   change: FileChange,
 ): Promise<ChangeActionResult> {
-  return runChange(app, change, "undo");
+  return withChangeLock(app, busyResult, (run) => run(change, "undo"));
 }
 
 async function runChange(
@@ -114,6 +154,7 @@ async function runChange(
   }
 
   try {
+    validateChangePaths(change, app.vault.configDir);
     const handler = handlers[change.kind ?? "edit"][action];
     const message = await handler(app, change);
     change.status = action === "apply" ? "accepted" : "pending";
@@ -126,22 +167,30 @@ async function runChange(
   }
 }
 
-async function applyEdit(app: App, change: FileChange): Promise<string> {
-  const before = change.before;
-  const after = change.after;
-
-  if (before === undefined || after === undefined) {
+async function replaceText(
+  app: App,
+  path: string,
+  expected: string | undefined,
+  replacement: string | undefined,
+  conflict: string,
+): Promise<void> {
+  if (expected === undefined || replacement === undefined) {
     throw new Error("This change is missing its content.");
   }
+  const file = getFile(app, path);
+  await app.vault.process(file, (current) => {
+    if (file.path !== path || current !== expected) {
+      throw new Error(`${conflict}: ${path}`);
+    }
+    return replacement;
+  });
+}
 
-  const file = getFile(app, change.path);
-  const current = await app.vault.read(file);
-
-  if (current !== before) {
-    throw new Error(`The file changed since this proposal: ${change.path}`);
-  }
-
-  await app.vault.modify(file, after);
+async function applyEdit(app: App, change: FileChange): Promise<string> {
+  await replaceText(
+    app, change.path, change.before, change.after,
+    "The file changed since this proposal",
+  );
   return `Updated ${change.path}`;
 }
 
@@ -177,7 +226,7 @@ async function applyDeleteFile(app: App, change: FileChange): Promise<string> {
     throw new Error(`The file changed since this proposal: ${change.path}`);
   }
 
-  await app.vault.trash(file, true);
+  await trashVerifiedFile(app, file, change.path);
   return `Deleted ${change.path}`;
 }
 
@@ -187,11 +236,12 @@ async function applyCreateFolder(
 ): Promise<string> {
   const existing = app.vault.getAbstractFileByPath(change.path);
 
-  if (existing instanceof TFile) {
-    throw new Error(`A file already exists at this path: ${change.path}`);
+  if (existing) {
+    throw new Error(`File or folder already exists at this path: ${change.path}`);
   }
 
-  await ensureFolder(app, change.path);
+  await ensureParentFolders(app, change.path);
+  await app.vault.createFolder(change.path);
   return `Created folder ${change.path}`;
 }
 
@@ -205,12 +255,25 @@ async function applyDeleteFolder(
     throw new Error(`Folder not found: ${change.path}`);
   }
 
-  if (change.files !== undefined || change.folders !== undefined) {
-    await verifyFolderSnapshot(app, existing, change);
-  }
+  await verifyFolderSnapshot(app, existing, change);
 
   await app.vault.trash(existing, true);
   return `Deleted folder ${change.path}`;
+}
+
+async function moveVerifiedEntry(
+  app: App,
+  entry: TFile | TFolder,
+  from: string,
+  to: string,
+): Promise<void> {
+  if (entry.path !== from || app.vault.getAbstractFileByPath(from) !== entry) {
+    throw new Error(`Source moved or replaced: ${from}`);
+  }
+  if (app.vault.getAbstractFileByPath(to)) {
+    throw new Error(`Destination already exists: ${to}`);
+  }
+  await app.fileManager.renameFile(entry, to);
 }
 
 async function applyMoveFile(
@@ -234,7 +297,7 @@ async function applyMoveFile(
   }
 
   await ensureParentFolders(app, change.path);
-  await app.fileManager.renameFile(source, change.path);
+  await moveVerifiedEntry(app, source, fromPath, change.path);
   return `Moved ${fromPath} -> ${change.path}`;
 }
 
@@ -267,7 +330,7 @@ async function applyMoveFolder(
   }
 
   await ensureParentFolders(app, change.path);
-  await app.fileManager.renameFile(source, change.path);
+  await moveVerifiedEntry(app, source, fromPath, change.path);
   return `Moved folder ${fromPath} -> ${change.path}`;
 }
 
@@ -312,21 +375,10 @@ async function applyDuplicateFolder(
 }
 
 async function undoEdit(app: App, change: FileChange): Promise<string> {
-  const before = change.before;
-  const after = change.after;
-
-  if (before === undefined || after === undefined) {
-    throw new Error("This change is missing its content.");
-  }
-
-  const file = getFile(app, change.path);
-  const current = await app.vault.read(file);
-
-  if (current !== after) {
-    throw new Error(`The file changed since this was applied: ${change.path}`);
-  }
-
-  await app.vault.modify(file, before);
+  await replaceText(
+    app, change.path, change.after, change.before,
+    "The file changed since this was applied",
+  );
   return `Reverted ${change.path}`;
 }
 
@@ -344,7 +396,7 @@ async function undoCreateFile(app: App, change: FileChange): Promise<string> {
     throw new Error(`The file changed since it was created: ${change.path}`);
   }
 
-  await app.vault.trash(file, true);
+  await trashVerifiedFile(app, file, change.path);
   return `Removed created file ${change.path}`;
 }
 
@@ -424,7 +476,7 @@ async function undoMoveFile(
   }
 
   await ensureParentFolders(app, fromPath);
-  await app.fileManager.renameFile(destination, fromPath);
+  await moveVerifiedEntry(app, destination, change.path, fromPath);
   return `Moved back ${change.path} -> ${fromPath}`;
 }
 
@@ -449,7 +501,7 @@ async function undoMoveFolder(
   }
 
   await ensureParentFolders(app, fromPath);
-  await app.fileManager.renameFile(destination, fromPath);
+  await moveVerifiedEntry(app, destination, change.path, fromPath);
   return `Moved folder back ${change.path} -> ${fromPath}`;
 }
 
@@ -472,7 +524,7 @@ async function undoDuplicateFile(
     throw new Error(`The duplicate changed since it was created: ${change.path}`);
   }
 
-  await app.vault.trash(file, true);
+  await trashVerifiedFile(app, file, change.path);
   return `Removed duplicate ${change.path}`;
 }
 
@@ -486,38 +538,59 @@ async function undoDuplicateFolder(
     throw new Error(`Folder not found: ${change.path}`);
   }
 
-  if (change.files !== undefined || change.folders !== undefined) {
-    await verifyFolderSnapshot(app, folder, change);
-  }
+  await verifyFolderSnapshot(app, folder, change);
 
   await app.vault.trash(folder, true);
   return `Removed duplicated folder ${change.path}`;
+}
+
+async function trashVerifiedFile(app: App, file: TFile, path: string): Promise<void> {
+  if (file.path !== path || app.vault.getAbstractFileByPath(path) !== file) {
+    throw new Error(`File moved or replaced: ${path}`);
+  }
+  await app.vault.trash(file, true);
 }
 
 async function writeFolderSnapshot(app: App, change: FileChange): Promise<void> {
   const folders = [...(change.folders ?? [])].sort(
     (left, right) => left.split("/").length - right.split("/").length,
   );
+  const createdFolders: string[] = [];
+  const createdFiles: FileSnapshot[] = [];
+  await ensureParentFolders(app, change.path);
 
-  for (const folder of folders) {
-    await ensureFolder(app, folder);
-  }
-
-  for (const file of change.files ?? []) {
-    if (app.vault.getAbstractFileByPath(file.path)) {
-      throw new Error(`File already exists: ${file.path}`);
+  // Claim a new root exclusively. Never merge with a concurrently created folder.
+  const root = await app.vault.createFolder(change.path);
+  createdFolders.push(change.path);
+  try {
+    for (const folder of folders) {
+      if (folder === change.path) continue;
+      await app.vault.createFolder(folder);
+      createdFolders.push(folder);
     }
-
-    await ensureParentFolders(app, file.path);
-
-    if (file.binary) {
-      await app.vault.createBinary(
-        file.path,
-        base64ToArrayBuffer(file.content),
+    for (const file of change.files ?? []) {
+      if (file.binary) {
+        await app.vault.createBinary(file.path, base64ToArrayBuffer(file.content));
+      } else {
+        await app.vault.create(file.path, file.content);
+      }
+      createdFiles.push(file);
+    }
+  } catch (error) {
+    try {
+      await verifyFolderSnapshot(app, root, {
+        ...change,
+        folders: createdFolders,
+        files: createdFiles,
+      });
+      await app.vault.trash(root, true);
+    } catch (cleanupError) {
+      throw new Error(
+        `${error}. Could not clean up ${change.path}: ${cleanupError}`,
+        { cause: cleanupError },
       );
-    } else {
-      await app.vault.create(file.path, file.content);
     }
+    throw error;
   }
 }
 
@@ -544,13 +617,17 @@ async function verifyFolderSnapshot(
   const expectedFolders = [...(change.folders ?? [])].sort();
   const actualFolders = [...current.folders].sort();
 
-  if (
-    !sameStrings(expectedFiles, actualFiles) ||
-    !sameStrings(expectedFolders, actualFolders)
-  ) {
-    throw new Error(`Folder changed since this proposal: ${change.path}`);
+  function checkStructure(files: string[], folders: string[]): void {
+    if (
+      app.vault.getAbstractFileByPath(change.path) !== folder ||
+      !sameStrings(expectedFiles, files) ||
+      !sameStrings(expectedFolders, folders)
+    ) {
+      throw new Error(`Folder changed since this proposal: ${change.path}`);
+    }
   }
 
+  checkStructure(actualFiles, actualFolders);
   const expectedFilesByPath = new Map(
     (change.files ?? []).map((file) => [file.path, file]),
   );
@@ -570,6 +647,10 @@ async function verifyFolderSnapshot(
       throw new Error(`Folder changed since this proposal: ${change.path}`);
     }
   }
+
+  // Files can be added or moved while the asynchronous reads are in progress.
+  const latest = collectFolderPaths(folder);
+  checkStructure(latest.files.map((file) => file.path).sort(), latest.folders.sort());
 }
 
 function collectFolderPaths(folder: TFolder): {
@@ -603,15 +684,8 @@ function sameStrings(left: string[], right: string[]): boolean {
 }
 
 async function ensureParentFolders(app: App, path: string): Promise<void> {
-  const parts = path.split("/");
-  parts.pop();
-
-  let current = "";
-
-  for (const part of parts) {
-    current = current ? `${current}/${part}` : part;
-    await ensureFolder(app, current);
-  }
+  const parent = getParentPath(path);
+  if (parent) await ensureFolder(app, parent);
 }
 
 async function ensureFolder(app: App, path: string): Promise<void> {

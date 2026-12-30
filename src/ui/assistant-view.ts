@@ -13,6 +13,7 @@ import type AiAssistantPlugin from "../main";
 import {
   applyFileChange,
   applyPendingChanges,
+  isWriting,
   undoFileChange,
 } from "../agent/change-actions";
 import {
@@ -363,7 +364,7 @@ export class AssistantView extends ItemView {
   }
 
   private deleteCurrentChat(): void {
-    if (this.busy) {
+    if (isWriting(this.app) || this.busy) {
       return;
     }
 
@@ -925,20 +926,7 @@ export class AssistantView extends ItemView {
       return;
     }
 
-    const result = await applyPendingChanges(this.app, pending);
-
-    if (result.applied) {
-      this.plugin.history.markDirty();
-      new Notice(
-        `Applied ${result.applied} change${result.applied === 1 ? "" : "s"}.`,
-      );
-    }
-
-    if (result.firstError) {
-      new Notice(result.firstError);
-    }
-
-    this.renderMessages();
+    await this.applyBatch(pending);
   }
 
   private async acceptAllPendingChanges(): Promise<void> {
@@ -960,19 +948,17 @@ export class AssistantView extends ItemView {
       return;
     }
 
+    await this.applyBatch(pending);
+  }
+
+  private async applyBatch(pending: FileChange[]): Promise<void> {
     const result = await applyPendingChanges(this.app, pending);
-
-    if (result.applied) {
-      this.plugin.history.markDirty();
-      new Notice(
-        `Accepted ${result.applied} pending change${result.applied === 1 ? "" : "s"}.`,
-      );
-    }
-
+    this.plugin.history.markDirty();
     if (result.firstError) {
       new Notice(result.firstError);
+    } else {
+      new Notice(`Applied ${result.applied} change${result.applied === 1 ? "" : "s"}.`);
     }
-
     this.renderMessages();
   }
 
@@ -1111,7 +1097,7 @@ export class AssistantView extends ItemView {
   }
 
   private rejectChange(change: FileChange): void {
-    if (this.busy || change.status !== "pending") {
+    if (isWriting(this.app) || this.busy || change.status !== "pending") {
       return;
     }
 
@@ -1125,7 +1111,7 @@ export class AssistantView extends ItemView {
   }
 
   private rejectAllChanges(message: ChatMessage): void {
-    if (this.busy) {
+    if (isWriting(this.app) || this.busy) {
       return;
     }
 
