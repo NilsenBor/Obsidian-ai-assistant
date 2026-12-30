@@ -5,14 +5,19 @@ import type {
   ToolCall,
 } from "../types";
 import {
-  generateToolCallId,
   getBaseUrl,
   getProviderProfile,
   getSystemPrompt,
   parseDataUrl,
   parseToolArguments,
-  postSse,
 } from "./shared";
+import { postSse } from "./http";
+import {
+  checkProviderError,
+  finishResponse,
+  isRecord,
+  orderedToolCalls,
+} from "./response";
 
 interface AnthropicMessage {
   role: "user" | "assistant";
@@ -153,10 +158,7 @@ export async function requestAnthropic({
   }
 
   let text = "";
-  const toolUses = new Map<
-    number,
-    { id: string; name: string; json: string }
-  >();
+  const toolUses = new Map<number, ToolCall>();
 
   await postSse(
     url,
@@ -169,27 +171,20 @@ export async function requestAnthropic({
     settings,
     signal,
     (data) => {
-      if (data?.type === "error") {
-        const message = data.error?.message ?? data.error;
-
-        throw new Error(
-          typeof message === "string"
-            ? message
-            : "The provider returned an error.",
-        );
-      }
+      checkProviderError(data);
 
       if (data?.type === "content_block_start") {
         const block = data.content_block;
 
-        if (block?.type === "tool_use") {
+        if (
+          isRecord(block) &&
+          block.type === "tool_use" &&
+          typeof data.index === "number"
+        ) {
           toolUses.set(data.index, {
-            id:
-              typeof block.id === "string"
-                ? block.id
-                : generateToolCallId(),
+            id: typeof block.id === "string" ? block.id : "",
             name: typeof block.name === "string" ? block.name : "",
-            json: "",
+            arguments: "",
           });
         }
 
@@ -201,36 +196,24 @@ export async function requestAnthropic({
       }
 
       const delta = data.delta;
+      if (!isRecord(delta)) return;
 
-      if (delta?.type === "text_delta" && typeof delta.text === "string") {
+      if (delta.type === "text_delta" && typeof delta.text === "string") {
         text += delta.text;
         onText?.(delta.text);
       } else if (
-        delta?.type === "input_json_delta" &&
-        typeof delta.partial_json === "string"
+        delta.type === "input_json_delta" &&
+        typeof delta.partial_json === "string" &&
+        typeof data.index === "number"
       ) {
         const tool = toolUses.get(data.index);
 
         if (tool) {
-          tool.json += delta.partial_json;
+          tool.arguments += delta.partial_json;
         }
       }
     },
   );
 
-  const toolCalls: ToolCall[] = [...toolUses.entries()]
-    .sort(([left], [right]) => left - right)
-    .map(([, tool]) => ({
-      id: tool.id || generateToolCallId(),
-      name: tool.name,
-      arguments: tool.json || "{}",
-    }))
-    .filter((call) => Boolean(call.name));
-  const finalText = text.trim();
-
-  if (!finalText && !toolCalls.length) {
-    throw new Error("The provider returned an empty response.");
-  }
-
-  return { text: finalText, toolCalls };
+  return finishResponse(text, orderedToolCalls(toolUses));
 }

@@ -5,12 +5,17 @@ import type {
   ToolCall,
 } from "../types";
 import {
-  generateToolCallId,
   getBaseUrl,
   getProviderProfile,
   getSystemPrompt,
-  postSse,
 } from "./shared";
+import { postSse } from "./http";
+import {
+  checkProviderError,
+  finishResponse,
+  isRecord,
+  orderedToolCalls,
+} from "./response";
 
 function openAiUserContent(
   message: Extract<ProviderMessage, { role: "user" }>,
@@ -116,25 +121,15 @@ export async function requestOpenAi({
   }
 
   let text = "";
-  const toolCallsByIndex = new Map<
-    number,
-    { id: string; name: string; arguments: string }
-  >();
+  const toolCallsByIndex = new Map<number, ToolCall>();
 
   await postSse(url, headers, body, settings, signal, (data) => {
-    if (data?.error) {
-      const message = data.error?.message ?? data.error;
+    checkProviderError(data);
 
-      throw new Error(
-        typeof message === "string"
-          ? message
-          : "The provider returned an error.",
-      );
-    }
+    const choice = Array.isArray(data.choices) ? data.choices[0] : undefined;
+    const delta = isRecord(choice) ? choice.delta : undefined;
 
-    const delta = data?.choices?.[0]?.delta;
-
-    if (!delta) {
+    if (!isRecord(delta)) {
       return;
     }
 
@@ -148,7 +143,7 @@ export async function requestOpenAi({
     }
 
     for (const part of delta.tool_calls) {
-      if (!part || typeof part !== "object") {
+      if (!isRecord(part)) {
         continue;
       }
 
@@ -163,31 +158,18 @@ export async function requestOpenAi({
         existing.id = part.id;
       }
 
-      if (typeof part.function?.name === "string" && part.function.name) {
-        existing.name += part.function.name;
+      const fn = part.function;
+      if (isRecord(fn) && typeof fn.name === "string") {
+        existing.name += fn.name;
       }
 
-      if (typeof part.function?.arguments === "string") {
-        existing.arguments += part.function.arguments;
+      if (isRecord(fn) && typeof fn.arguments === "string") {
+        existing.arguments += fn.arguments;
       }
 
       toolCallsByIndex.set(index, existing);
     }
   });
 
-  const toolCalls: ToolCall[] = [...toolCallsByIndex.entries()]
-    .sort(([left], [right]) => left - right)
-    .map(([, call]) => ({
-      id: call.id || generateToolCallId(),
-      name: call.name,
-      arguments: call.arguments || "{}",
-    }))
-    .filter((call) => Boolean(call.name));
-  const finalText = text.trim();
-
-  if (!finalText && !toolCalls.length) {
-    throw new Error("The provider returned an empty response.");
-  }
-
-  return { text: finalText, toolCalls };
+  return finishResponse(text, orderedToolCalls(toolCallsByIndex));
 }

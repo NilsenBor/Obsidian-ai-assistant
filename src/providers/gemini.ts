@@ -11,8 +11,13 @@ import {
   getSystemPrompt,
   parseDataUrl,
   parseToolArguments,
-  postSse,
 } from "./shared";
+import { postSse } from "./http";
+import {
+  checkProviderError,
+  finishResponse,
+  isRecord,
+} from "./response";
 
 interface GeminiContent {
   role: "user" | "model";
@@ -218,34 +223,30 @@ export async function requestGemini({
     settings,
     signal,
     (data) => {
-      if (data?.error) {
-        const message = data.error?.message ?? data.error;
+      checkProviderError(data);
 
-        throw new Error(
-          typeof message === "string"
-            ? message
-            : "The provider returned an error.",
-        );
-      }
-
-      const parts = data?.candidates?.[0]?.content?.parts;
+      const candidate = Array.isArray(data.candidates)
+        ? data.candidates[0]
+        : undefined;
+      if (!isRecord(candidate) || !isRecord(candidate.content)) return;
+      const parts = candidate.content.parts;
 
       if (!Array.isArray(parts)) {
         return;
       }
 
       for (const part of parts) {
-        if (part?.thought === true) {
+        if (!isRecord(part) || part.thought === true) {
           continue;
         }
 
-        if (typeof part?.text === "string" && part.text) {
+        if (typeof part.text === "string" && part.text) {
           text += part.text;
           onText?.(part.text);
         }
 
         if (
-          part?.functionCall &&
+          isRecord(part.functionCall) &&
           typeof part.functionCall.name === "string"
         ) {
           toolCalls.push({
@@ -261,11 +262,5 @@ export async function requestGemini({
     },
   );
 
-  const finalText = text.trim();
-
-  if (!finalText && !toolCalls.length) {
-    throw new Error("The provider returned an empty response.");
-  }
-
-  return { text: finalText, toolCalls };
+  return finishResponse(text, toolCalls);
 }

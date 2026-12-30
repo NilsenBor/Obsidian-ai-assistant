@@ -20,7 +20,7 @@ import {
   restoreCheckpoint,
 } from "../agent/checkpoints";
 import { runFileAgentTurn } from "../agent/file-agent";
-import { RequestCancelledError } from "../providers/shared";
+import { RequestCancelledError } from "../providers/http";
 import {
   fileToDataUrl,
   getImageFilesFromDataTransfer,
