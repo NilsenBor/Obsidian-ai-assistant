@@ -30,13 +30,21 @@ The assistant can propose creating, editing, and deleting files. It can also cre
 - **Undo** reverses one accepted operation. Restore a checkpoint to reverse changes from the selected message onward.
 - If a note has changed since the proposal was created, the plugin may refuse to apply the edit. Ask the assistant to reread the note and propose an updated edit.
 
-Batch operations run in order. If one operation fails, earlier changes remain in the vault.
+When applying a batch, the plugin stops at the first error and tries to undo completed operations in reverse order. Manual edits can prevent a rollback. Check the notification and the status of each operation. Automatically created parent folders may remain empty.
+
+If a folder copy fails, the plugin compares the files it created with the snapshot. It moves the partial copy to the trash if the contents match. If anything has changed, it leaves the folder in place for manual review.
 
 ## Chat history and summaries
 
 Each chat has its own history and a Markdown summary in the `AI Assistant Chats` folder. Open the summary from the chat header. The plugin makes additional model requests to update the summary after user and assistant messages. These updates can overwrite manual edits to the summary file.
 
 The default history limit is 4 MB. When history exceeds the limit, the plugin first omits images from saved history, then removes older chats if necessary. The default snapshot limit for file operations is 512 KB. The plugin rejects operations that exceed this limit.
+
+## Chat context
+
+Before each chat request, the plugin estimates the size of instructions, history, attachments, tool definitions, calls, and results. It reserves space for the reply. The default context window is 24,000 tokens. Actual usage depends on the model.
+
+When space runs low, the plugin shortens the history and marks truncated tool results. For long notes, ask it to read a specific range of lines. It keeps your latest message and tool arguments intact. If they cannot fit, processing stops. Shorten the request or increase **Context window (tokens)**. Changes already proposed remain available for review.
 
 ## Models and data
 

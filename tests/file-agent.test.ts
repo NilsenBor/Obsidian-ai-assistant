@@ -28,6 +28,75 @@ afterEach(() => {
 });
 
 describe("file agent", () => {
+  it("rebalances tool results on successive requests without losing call IDs", async () => {
+    const settings = createDefaultSettings();
+    settings.contextWindowTokens = 6000;
+    const { app } = createTestVault({ "A.md": "x".repeat(50000) });
+    const requests: Array<Array<{ role: string; tool_call_id: string; content: string }>> = [];
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      requests.push(JSON.parse(String(init.body)).messages);
+      if (requests.length === 3) return sseResponse([openAiEvent({ content: "Ok" }), DONE]);
+      return sseResponse([openAiEvent({
+        tool_calls: [{
+          index: 0,
+          id: `read-${requests.length}`,
+          type: "function",
+          function: { name: "read_file", arguments: '{"path":"A.md"}' },
+        }],
+      }), DONE]);
+    });
+    await runFileAgentTurn({
+      app, settings, apiKey: "test-key", messages: [{ role: "user", text: "Read" }],
+    });
+    const first = requests[1].filter((m) => m.role === "tool");
+    const second = requests[2].filter((m) => m.role === "tool");
+    expect(second.map((m) => m.tool_call_id)).toEqual(["read-1", "read-2"]);
+    expect(second[0].content.length).toBeLessThan(first[0].content.length);
+    expect(second.every((m) => m.content.includes("truncated"))).toBe(true);
+  });
+
+  it("keeps staged changes for review if tool arguments exhaust the context", async () => {
+    const { app, files } = createTestVault();
+    const content = "x".repeat(30000);
+    const fetchMock = vi.fn(async () => sseResponse([
+      openAiEvent({
+        tool_calls: [{
+          index: 0,
+          id: "create",
+          type: "function",
+          function: {
+            name: "create_file",
+            arguments: JSON.stringify({ path: "Draft.md", content }),
+          },
+        }],
+      }),
+      DONE,
+    ]));
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await runFileAgentTurn({
+      app,
+      settings: { ...createDefaultSettings(), contextWindowTokens: 6000 },
+      apiKey: "test-key",
+      messages: [{ role: "user", text: "Create a draft" }],
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(result.text).toContain("Context limit");
+    expect(result.changes[0]).toMatchObject({ after: content, status: "pending" });
+    expect(files.has("Draft.md")).toBe(false);
+  });
+
+  it("does not send an oversized user message", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(runFileAgentTurn({
+      app: createApp({}),
+      settings: createDefaultSettings(),
+      apiKey: "test-key",
+      messages: [{ role: "user", text: "x".repeat(100000) }],
+    })).rejects.toThrow("Context limit reached");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("streams tool calls and stages proposed changes", async () => {
     const files = {
       "Notes/A.md": "Hello world\nSecond line",
