@@ -188,7 +188,7 @@ function stripMarkdownLine(line: string): string {
   result = result.replace(/(^|[^\w])\*([^*]+)\*/g, "$1$2");
   result = result.replace(/(^|[^\w])_([^_]+)_/g, "$1$2");
   result = result.replace(/<[^>]+>/g, "");
-  result = result.replace(/\\([\\`*_{}\[\]()#+\-.!>])/g, "$1");
+  result = result.replace(/\\([\\`*_{}[\]()#+\-.!>])/g, "$1");
 
   return result;
 }
