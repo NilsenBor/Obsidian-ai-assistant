@@ -1,11 +1,12 @@
+import { captureEditorTarget } from "./prompt-editor-target";
+import { renderPromptForm } from "./prompt-form";
+import { renderPromptResult } from "./prompt-result";
 import {
-  Component,
-  MarkdownRenderer,
+  type Component,
   Modal,
   Notice,
   type App,
   type Editor,
-  type EditorPosition,
 } from "obsidian";
 import type AiAssistantPlugin from "../main";
 import {
@@ -18,10 +19,8 @@ import { RequestCancelledError } from "../providers/http";
 
 export class PromptModal extends Modal {
   private plugin: AiAssistantPlugin;
-  private editor: Editor;
   private selectedText: string;
-  private from: EditorPosition;
-  private to: EditorPosition;
+  private readonly applyResult: ReturnType<typeof captureEditorTarget>;
   private images: string[] = [];
   private busy = false;
   private abortController: AbortController | null = null;
@@ -44,10 +43,8 @@ export class PromptModal extends Modal {
   ) {
     super(app);
     this.plugin = plugin;
-    this.editor = editor;
     this.selectedText = selectedText;
-    this.from = editor.getCursor("from");
-    this.to = editor.getCursor("to");
+    this.applyResult = captureEditorTarget(editor, selectedText);
   }
 
   onOpen(): void {
@@ -55,122 +52,23 @@ export class PromptModal extends Modal {
     this.setTitle("AI Assistant");
     this.contentEl.empty();
 
-    if (this.selectedText.trim()) {
-      const details = this.contentEl.createEl("details", {
-        cls: "ai-assistant-selected",
-      });
-
-      details.createEl("summary", {
-        text: `Selected text (${this.selectedText.length} characters)`,
-      });
-      details.createEl("div", {
-        cls: "ai-assistant-selected-body",
-        text: this.selectedText,
-      });
-    }
-
-    const attachments = this.contentEl.createDiv({
-      cls: "ai-assistant-attachments",
-    });
-    this.attachmentsEl = attachments;
-
-    const promptInput = this.contentEl.createEl("textarea", {
-      cls: "ai-assistant-modal-prompt",
-      attr: {
-        rows: "5",
-        placeholder:
-          "Describe what to do. You can attach images and leave this empty.",
+    const form = renderPromptForm(this.modalEl, this.contentEl, this.selectedText, {
+      submit: () => void this.submit(),
+      generate: () => {
+        if (this.busy) this.abortController?.abort();
+        else void this.submit();
       },
+      paste: (event) => this.handlePaste(event),
+      attach: (files) => void this.addImageFiles(files),
     });
-    this.promptInputEl = promptInput;
-
-    promptInput.addEventListener("keydown", (event) => {
-      if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-        event.preventDefault();
-        void this.submit();
-      }
-    });
-
-    const controls = this.contentEl.createDiv({
-      cls: "ai-assistant-modal-controls",
-    });
-
-    const attachButton = controls.createEl("button", {
-      text: "Attach image",
-      attr: { type: "button" },
-    });
-    this.attachButtonEl = attachButton;
-    attachButton.addEventListener("click", () => {
-      this.fileInputEl?.click();
-    });
-
-    const fileInput = controls.createEl("input", {
-      cls: "ai-assistant-file-input",
-      attr: { type: "file", accept: "image/*" },
-    });
-    fileInput.multiple = true;
-    fileInput.style.display = "none";
-    this.fileInputEl = fileInput;
-    fileInput.addEventListener("change", () => {
-      const files = fileInput.files
-        ? Array.from(fileInput.files).filter((file) =>
-            file.type.startsWith("image/"),
-          )
-        : [];
-
-      fileInput.value = "";
-
-      if (files.length) {
-        void this.addImageFiles(files);
-      }
-    });
-
-    const sendButton = controls.createEl("button", {
-      text: "Generate",
-      cls: "mod-cta",
-      attr: { type: "button" },
-    });
-    this.sendButtonEl = sendButton;
-    sendButton.addEventListener("click", () => {
-      if (this.busy) {
-        this.abortController?.abort();
-        return;
-      }
-
-      void this.submit();
-    });
-
-    const result = this.contentEl.createDiv({ cls: "ai-assistant-result" });
-    this.resultEl = result;
-    result.style.display = "none";
-
-    const error = this.contentEl.createDiv({ cls: "ai-assistant-error-box" });
-    this.errorEl = error;
-    error.style.display = "none";
-
-    this.modalEl.addEventListener("paste", (event) => {
-      this.handlePaste(event);
-    });
-
-    this.modalEl.addEventListener("dragover", (event) => {
-      if (event.dataTransfer?.types.includes("Files")) {
-        event.preventDefault();
-      }
-    });
-
-    this.modalEl.addEventListener("drop", (event) => {
-      const files = getImageFilesFromDataTransfer(event.dataTransfer);
-
-      if (!files.length) {
-        return;
-      }
-
-      event.preventDefault();
-      void this.addImageFiles(files);
-    });
-
+    this.attachmentsEl = form.attachments;
+    this.promptInputEl = form.promptInput;
+    this.attachButtonEl = form.attachButton;
+    this.sendButtonEl = form.sendButton;
+    this.resultEl = form.result;
+    this.errorEl = form.error;
     this.updateBusyState();
-    promptInput.focus();
+    form.promptInput.focus();
   }
 
   onClose(): void {
@@ -354,54 +252,22 @@ export class PromptModal extends Modal {
       return;
     }
 
-    const resultBody = this.resultEl.createDiv({
-      cls: "ai-assistant-result-body markdown-rendered",
-    });
-    const component = new Component();
-
-    component.load();
-    this.resultComponent = component;
-    void MarkdownRenderer.render(
+    this.resultComponent = renderPromptResult(
       this.app,
+      this.resultEl,
       text,
-      resultBody,
-      this.app.workspace.getActiveFile()?.path ?? "",
-      component,
+      Boolean(this.selectedText.trim()),
+      () => this.writeResult(text),
+      () => this.writeResult(text, true),
     );
+  }
 
-    const actions = this.resultEl.createDiv({
-      cls: "ai-assistant-result-actions",
-    });
-
-    const replaceButton = actions.createEl("button", {
-      text: this.selectedText.trim() ? "Replace selection" : "Insert at cursor",
-      cls: "mod-cta",
-      attr: { type: "button" },
-    });
-    replaceButton.addEventListener("click", () => {
-      this.editor.replaceRange(text, this.from, this.to);
+  private writeResult(text: string, below = false): void {
+    if (this.applyResult(text, below)) {
       this.close();
-    });
-
-    const insertButton = actions.createEl("button", {
-      text: "Insert below",
-      attr: { type: "button" },
-    });
-    insertButton.addEventListener("click", () => {
-      this.editor.replaceRange(`\n${text}`, this.to, this.to);
-      this.close();
-    });
-
-    const copyButton = actions.createEl("button", {
-      text: "Copy",
-      attr: { type: "button" },
-    });
-    copyButton.addEventListener("click", () => {
-      void navigator.clipboard
-        .writeText(text)
-        .then(() => new Notice("Copied to clipboard."))
-        .catch(() => new Notice("Could not copy to clipboard."));
-    });
+    } else {
+      this.setError("The original editor range changed. Copy the result or reopen the prompt.");
+    }
   }
 
   private setError(error: string | null): void {

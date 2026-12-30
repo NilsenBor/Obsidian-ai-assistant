@@ -1,7 +1,7 @@
 import { TFile, TFolder, type Vault } from "obsidian";
 import type { FileSnapshot } from "../types";
 import { arrayBufferToBase64 } from "../utils/binary";
-import { isBinaryPath } from "./paths";
+import { isBinaryPath, isProtectedPath } from "./paths";
 
 export interface FolderSnapshot {
   files: FileSnapshot[];
@@ -22,6 +22,9 @@ export async function readFolderSnapshot(
     folders.push(folder.path);
 
     for (const child of folder.children) {
+      if (isProtectedPath(child.path, vault.configDir)) {
+        throw new Error(`Protected snapshot entry: ${child.path}`);
+      }
       if (child instanceof TFolder) {
         if (!(await visit(child))) return false;
         continue;

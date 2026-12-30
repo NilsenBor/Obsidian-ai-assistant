@@ -1,23 +1,17 @@
 import type { FileChange } from "../types";
 import { getFilePath, getParentPath, isProtectedPath } from "./paths";
 
-function validatePath(path: string, configDir: string): void {
-  const lower = path.toLowerCase();
-  const config = configDir.toLowerCase();
-  if (
-    getFilePath(path) !== path ||
-    isProtectedPath(path) ||
-    lower === config ||
-    lower.startsWith(`${config}/`)
-  ) {
+function validatePath(path: string, configDir: string, includeAncestors = false): void {
+  if (getFilePath(path) !== path || isProtectedPath(path, configDir, includeAncestors)) {
     throw new Error(`Invalid or protected path: ${path}`);
   }
 }
 
 // Proposals can be restored from storage without passing through the tool parser.
 export function validateChangePaths(change: FileChange, configDir = ".obsidian"): void {
-  validatePath(change.path, configDir);
-  if (change.fromPath !== undefined) validatePath(change.fromPath, configDir);
+  const movesFolder = change.kind === "move-folder";
+  validatePath(change.path, configDir, movesFolder || change.kind === "delete-folder");
+  if (change.fromPath !== undefined) validatePath(change.fromPath, configDir, movesFolder);
 
   if (change.kind !== "delete-folder" && change.kind !== "duplicate-folder") return;
 
