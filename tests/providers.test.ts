@@ -129,6 +129,21 @@ afterEach(() => {
 
 describe("streaming providers", () => {
   for (const provider of ["openai", "anthropic", "gemini"] as const) {
+    it(`${provider} preserves errors reported in the stream`, async () => {
+      const settings = createDefaultSettings();
+      settings.provider = provider;
+      const event = { type: "error", error: { message: "Model unavailable" } };
+      vi.stubGlobal("fetch", async () =>
+        sseResponse([`data: ${JSON.stringify(event)}\n\n`]),
+      );
+
+      await expect(requestChat({
+        settings,
+        apiKey: "test-key",
+        messages: [{ role: "user", text: "Hello" }],
+      })).rejects.toThrow("Model unavailable");
+    });
+
     it(`${provider} streams tool calls and then text`, async () => {
       const requests: Array<{ url: string; body: any }> = [];
       const fetchMock = vi.fn(async (url: string, init: RequestInit) => {

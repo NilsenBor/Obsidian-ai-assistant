@@ -1,6 +1,6 @@
 import type { App } from "obsidian";
 import { requestChat } from "../providers";
-import { RequestCancelledError } from "../providers/shared";
+import { HttpError } from "../providers/http";
 import type {
   AiAssistantSettings,
   ChatMessage,
@@ -18,6 +18,17 @@ import {
 import type { VaultIndex } from "./vault-index";
 
 const MAX_TOOL_STEPS = 10;
+
+function isUnsupportedToolsError(error: unknown): boolean {
+  if (!(error instanceof HttpError) || ![400, 422].includes(error.status)) {
+    return false;
+  }
+
+  const tools = /\b(tools?|tool_choice|function[ _-]?calling|functions?)\b/i;
+  const unsupported =
+    /unsupported|not supported|does not support|not available|unknown parameter|unrecognized/i;
+  return tools.test(error.message) && unsupported.test(error.message);
+}
 
 export interface FileAgentTurnOptions {
   app: App;
@@ -70,36 +81,23 @@ export async function runFileAgentTurn(
       options.onText?.(delta);
     };
 
+    const request = {
+      settings: options.settings,
+      apiKey: options.apiKey,
+      messages: providerMessages,
+      activeFilePath: options.activeFilePath,
+      contextSummary: context.summary,
+      signal: options.signal,
+      onText,
+    };
+
     try {
-      response = await requestChat({
-        settings: options.settings,
-        apiKey: options.apiKey,
-        messages: providerMessages,
-        tools: FILE_TOOLS,
-        activeFilePath: options.activeFilePath,
-        contextSummary: context.summary,
-        signal: options.signal,
-        onText,
-      });
+      response = await requestChat({ ...request, tools: FILE_TOOLS });
     } catch (error) {
-      if (
-        error instanceof RequestCancelledError ||
-        step !== 0 ||
-        streamed
-      ) {
+      if (step !== 0 || streamed || !isUnsupportedToolsError(error)) {
         throw error;
       }
-
-      // Some providers or models do not support tools. Fall back to plain chat.
-      response = await requestChat({
-        settings: options.settings,
-        apiKey: options.apiKey,
-        messages: providerMessages,
-        activeFilePath: options.activeFilePath,
-        contextSummary: context.summary,
-        signal: options.signal,
-        onText,
-      });
+      response = await requestChat(request);
     }
 
     if (response.toolCalls.length) {
