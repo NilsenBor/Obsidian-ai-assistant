@@ -1,5 +1,5 @@
 import { TFile, TFolder, type App } from "obsidian";
-import type { FileChange } from "../types";
+import type { FileChange, FileChangeKind } from "../types";
 import {
   arrayBufferToBase64,
   base64ToArrayBuffer,
@@ -15,36 +15,34 @@ export interface ApplyPendingResult {
   firstError?: string;
 }
 
-export function canApplyChange(change: FileChange): boolean {
-  if (change.status !== "pending") {
-    return false;
-  }
+type ChangeHandler = (app: App, change: FileChange) => Promise<string>;
 
-  switch (change.kind ?? "edit") {
-    case "edit":
-      return change.before !== undefined && change.after !== undefined;
-    case "create":
-      return change.after !== undefined;
-    case "delete":
-      return change.before !== undefined;
-    case "create-folder":
-    case "delete-folder":
-      return true;
-    case "move-file":
-    case "move-folder":
-      return change.fromPath !== undefined;
-    case "duplicate-file":
-      return change.after !== undefined;
-    case "duplicate-folder":
-      return true;
-  }
+interface ChangeHandlers {
+  apply: ChangeHandler;
+  undo: ChangeHandler;
+}
+
+const handlers: Record<FileChangeKind, ChangeHandlers> = {
+  edit: { apply: applyEdit, undo: undoEdit },
+  create: { apply: applyCreateFile, undo: undoCreateFile },
+  delete: { apply: applyDeleteFile, undo: undoDeleteFile },
+  "create-folder": { apply: applyCreateFolder, undo: undoCreateFolder },
+  "delete-folder": { apply: applyDeleteFolder, undo: undoDeleteFolder },
+  "move-file": { apply: applyMoveFile, undo: undoMoveFile },
+  "move-folder": { apply: applyMoveFolder, undo: undoMoveFolder },
+  "duplicate-file": { apply: applyDuplicateFile, undo: undoDuplicateFile },
+  "duplicate-folder": { apply: applyDuplicateFolder, undo: undoDuplicateFolder },
+};
+
+export function canApplyChange(change: FileChange): boolean {
+  return change.status === "pending" && hasRequiredData(change);
 }
 
 export function canUndoChange(change: FileChange): boolean {
-  if (change.status !== "accepted") {
-    return false;
-  }
+  return change.status === "accepted" && hasRequiredData(change);
+}
 
+function hasRequiredData(change: FileChange): boolean {
   switch (change.kind ?? "edit") {
     case "edit":
       return change.before !== undefined && change.after !== undefined;
@@ -89,99 +87,36 @@ export async function applyPendingChanges(
   return { applied, firstError };
 }
 
-export async function applyFileChange(
+export function applyFileChange(
   app: App,
   change: FileChange,
 ): Promise<ChangeActionResult> {
-  if (change.status !== "pending") {
-    return { ok: false, message: "This change is no longer pending." };
-  }
-
-  try {
-    let message: string;
-
-    switch (change.kind ?? "edit") {
-      case "edit":
-        message = await applyEdit(app, change);
-        break;
-      case "create":
-        message = await applyCreateFile(app, change);
-        break;
-      case "delete":
-        message = await applyDeleteFile(app, change);
-        break;
-      case "create-folder":
-        message = await applyCreateFolder(app, change);
-        break;
-      case "delete-folder":
-        message = await applyDeleteFolder(app, change);
-        break;
-      case "move-file":
-        message = await applyMoveFile(app, change);
-        break;
-      case "move-folder":
-        message = await applyMoveFolder(app, change);
-        break;
-      case "duplicate-file":
-        message = await applyDuplicateFile(app, change);
-        break;
-      case "duplicate-folder":
-        message = await applyDuplicateFolder(app, change);
-        break;
-    }
-
-    change.status = "accepted";
-    return { ok: true, message };
-  } catch (error) {
-    return {
-      ok: false,
-      message: error instanceof Error ? error.message : String(error),
-    };
-  }
+  return runChange(app, change, "apply");
 }
 
-export async function undoFileChange(
+export function undoFileChange(
   app: App,
   change: FileChange,
 ): Promise<ChangeActionResult> {
-  if (change.status !== "accepted") {
+  return runChange(app, change, "undo");
+}
+
+async function runChange(
+  app: App,
+  change: FileChange,
+  action: "apply" | "undo",
+): Promise<ChangeActionResult> {
+  if (action === "apply" && change.status !== "pending") {
+    return { ok: false, message: "This change is no longer pending." };
+  }
+  if (action === "undo" && change.status !== "accepted") {
     return { ok: false, message: "This change is not applied." };
   }
 
   try {
-    let message: string;
-
-    switch (change.kind ?? "edit") {
-      case "edit":
-        message = await undoEdit(app, change);
-        break;
-      case "create":
-        message = await undoCreateFile(app, change);
-        break;
-      case "delete":
-        message = await undoDeleteFile(app, change);
-        break;
-      case "create-folder":
-        message = await undoCreateFolder(app, change);
-        break;
-      case "delete-folder":
-        message = await undoDeleteFolder(app, change);
-        break;
-      case "move-file":
-        message = await undoMoveFile(app, change);
-        break;
-      case "move-folder":
-        message = await undoMoveFolder(app, change);
-        break;
-      case "duplicate-file":
-        message = await undoDuplicateFile(app, change);
-        break;
-      case "duplicate-folder":
-        message = await undoDuplicateFolder(app, change);
-        break;
-    }
-
-    change.status = "pending";
+    const handler = handlers[change.kind ?? "edit"][action];
+    const message = await handler(app, change);
+    change.status = action === "apply" ? "accepted" : "pending";
     return { ok: true, message };
   } catch (error) {
     return {
@@ -372,31 +307,7 @@ async function applyDuplicateFolder(
     throw new Error(`File or folder already exists: ${change.path}`);
   }
 
-  const folders = [...(change.folders ?? [])].sort(
-    (left, right) => left.split("/").length - right.split("/").length,
-  );
-
-  for (const folder of folders) {
-    await ensureFolder(app, folder);
-  }
-
-  for (const file of change.files ?? []) {
-    if (app.vault.getAbstractFileByPath(file.path)) {
-      throw new Error(`File already exists: ${file.path}`);
-    }
-
-    await ensureParentFolders(app, file.path);
-
-    if (file.binary) {
-      await app.vault.createBinary(
-        file.path,
-        base64ToArrayBuffer(file.content),
-      );
-    } else {
-      await app.vault.create(file.path, file.content);
-    }
-  }
-
+  await writeFolderSnapshot(app, change);
   return `Duplicated folder ${change.path}`;
 }
 
@@ -488,31 +399,7 @@ async function undoDeleteFolder(
     throw new Error(`Folder already exists: ${change.path}`);
   }
 
-  const folders = [...(change.folders ?? [])].sort(
-    (left, right) => left.split("/").length - right.split("/").length,
-  );
-
-  for (const folder of folders) {
-    await ensureFolder(app, folder);
-  }
-
-  for (const file of change.files ?? []) {
-    if (app.vault.getAbstractFileByPath(file.path)) {
-      throw new Error(`File already exists: ${file.path}`);
-    }
-
-    await ensureParentFolders(app, file.path);
-
-    if (file.binary) {
-      await app.vault.createBinary(
-        file.path,
-        base64ToArrayBuffer(file.content),
-      );
-    } else {
-      await app.vault.create(file.path, file.content);
-    }
-  }
-
+  await writeFolderSnapshot(app, change);
   return `Restored folder ${change.path}`;
 }
 
@@ -605,6 +492,33 @@ async function undoDuplicateFolder(
 
   await app.vault.trash(folder, true);
   return `Removed duplicated folder ${change.path}`;
+}
+
+async function writeFolderSnapshot(app: App, change: FileChange): Promise<void> {
+  const folders = [...(change.folders ?? [])].sort(
+    (left, right) => left.split("/").length - right.split("/").length,
+  );
+
+  for (const folder of folders) {
+    await ensureFolder(app, folder);
+  }
+
+  for (const file of change.files ?? []) {
+    if (app.vault.getAbstractFileByPath(file.path)) {
+      throw new Error(`File already exists: ${file.path}`);
+    }
+
+    await ensureParentFolders(app, file.path);
+
+    if (file.binary) {
+      await app.vault.createBinary(
+        file.path,
+        base64ToArrayBuffer(file.content),
+      );
+    } else {
+      await app.vault.create(file.path, file.content);
+    }
+  }
 }
 
 function getFile(app: App, path: string): TFile {

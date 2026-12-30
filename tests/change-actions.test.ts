@@ -9,13 +9,26 @@ import {
   createFolderChange,
   createMoveChange,
 } from "../src/agent/diff";
-import {
-  FileEditStaging,
-  executeFileTool,
-} from "../src/agent/file-tools";
+import { executeFileTool } from "../src/agent/file-tools";
+import { FileEditStaging } from "../src/agent/file-edit-staging";
 import { createTestVault } from "./helpers/vault";
 
 describe("file change actions", () => {
+  it("keeps the proposal state unchanged on invalid transitions and conflicts", async () => {
+    const { app, files } = createTestVault({ "Note.md": "old" });
+    const change = createFileChange("Note.md", "old", "new");
+
+    expect((await undoFileChange(app, change)).ok).toBe(false);
+    expect(change.status).toBe("pending");
+    expect((await applyFileChange(app, change)).ok).toBe(true);
+    expect((await applyFileChange(app, change)).ok).toBe(false);
+
+    files.set("Note.md", "manual edit");
+    expect((await undoFileChange(app, change)).ok).toBe(false);
+    expect(change.status).toBe("accepted");
+    expect(files.get("Note.md")).toBe("manual edit");
+  });
+
   it("applies and undoes an edit with a conflict check", async () => {
     const { app } = createTestVault({ "Notes/A.md": "old" });
     const change = createFileChange("Notes/A.md", "old", "new");
