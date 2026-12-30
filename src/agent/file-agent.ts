@@ -1,6 +1,6 @@
 import type { App } from "obsidian";
 import { requestChat } from "../providers";
-import { RequestCancelledError } from "../providers/shared";
+import { RequestCancelledError } from "../providers/http";
 import type {
   AiAssistantSettings,
   ChatMessage,
