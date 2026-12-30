@@ -179,7 +179,7 @@ export class AiAssistantSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("Context window (tokens)")
       .setDesc(
-        "Approximate token budget for chat history. Older messages are compressed into a short summary and omitted when the budget is exceeded.",
+        "Estimated chat budget including instructions, tools, attachments and space for the reply. Older messages may be summarized and long tool results shortened. If the latest request cannot fit, increase this limit.",
       )
       .addText((text) => {
         text.inputEl.type = "number";

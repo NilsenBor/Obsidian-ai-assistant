@@ -1,5 +1,6 @@
 import type { App } from "obsidian";
 import { requestChat } from "../providers";
+import { getSystemPrompt } from "../providers/shared";
 import { HttpError } from "../providers/http";
 import type {
   AiAssistantSettings,
@@ -12,12 +13,14 @@ import { executeFileTool } from "./file-tools";
 import { FileEditStaging } from "./file-edit-staging";
 import { FILE_TOOLS } from "./file-tool-definitions";
 import {
-  formatUserMessageText,
-  prepareContextWindow,
+  ContextLimitError,
+  prepareAgentContext,
+  tokenCost,
 } from "./context-window";
 import type { VaultIndex } from "./vault-index";
 
 const MAX_TOOL_STEPS = 10;
+const TOOL_TOKENS = tokenCost(JSON.stringify(FILE_TOOLS));
 
 function isUnsupportedToolsError(error: unknown): boolean {
   if (!(error instanceof HttpError) || ![400, 422].includes(error.status)) {
@@ -53,24 +56,8 @@ export async function runFileAgentTurn(
     options.app,
     options.settings.maxSnapshotSizeKb * 1024,
   );
-  const context = prepareContextWindow(
-    options.messages,
-    options.settings.contextWindowTokens,
-  );
-  const providerMessages: ProviderMessage[] = context.messages.map((message) => {
-    if (message.role === "user") {
-      return {
-        role: "user",
-        text: formatUserMessageText(message),
-        images: message.images,
-      };
-    }
-
-    return {
-      role: "assistant",
-      text: message.text,
-    };
-  });
+  const turn: ProviderMessage[] = [];
+  const systemPrompt = getSystemPrompt(options.settings, true, options.activeFilePath);
   let finalText = "";
 
   for (let step = 0; step < MAX_TOOL_STEPS; step += 1) {
@@ -81,10 +68,27 @@ export async function runFileAgentTurn(
       options.onText?.(delta);
     };
 
+    let context;
+    try {
+      context = prepareAgentContext(
+        options.messages,
+        turn,
+        options.settings.contextWindowTokens,
+        systemPrompt,
+        TOOL_TOKENS,
+      );
+    } catch (error) {
+      if (!(error instanceof ContextLimitError) || !staging.getChanges().length) {
+        throw error;
+      }
+      finalText = "Context limit reached. Review the partial changes below.";
+      break;
+    }
+
     const request = {
       settings: options.settings,
       apiKey: options.apiKey,
-      messages: providerMessages,
+      messages: context.messages,
       activeFilePath: options.activeFilePath,
       contextSummary: context.summary,
       signal: options.signal,
@@ -101,7 +105,7 @@ export async function runFileAgentTurn(
     }
 
     if (response.toolCalls.length) {
-      providerMessages.push({
+      turn.push({
         role: "assistant",
         text: response.text,
         toolCalls: response.toolCalls,
@@ -114,7 +118,7 @@ export async function runFileAgentTurn(
           options.vaultIndex,
         );
 
-        providerMessages.push({
+        turn.push({
           role: "tool",
           toolCallId: call.id,
           name: call.name,
