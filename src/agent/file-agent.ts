@@ -8,11 +8,9 @@ import type {
   FileChange,
   ProviderMessage,
 } from "../types";
-import {
-  executeFileTool,
-  FILE_TOOLS,
-  FileEditStaging,
-} from "./file-tools";
+import { executeFileTool } from "./file-tools";
+import { FileEditStaging } from "./file-edit-staging";
+import { FILE_TOOLS } from "./file-tool-definitions";
 import {
   formatUserMessageText,
   prepareContextWindow,

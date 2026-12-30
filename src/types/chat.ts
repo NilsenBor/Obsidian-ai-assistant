@@ -11,6 +11,12 @@ export type FileChangeKind =
   | "duplicate-file"
   | "duplicate-folder";
 
+export interface FileSnapshot {
+  path: string;
+  content: string;
+  binary?: boolean;
+}
+
 export interface FileChange {
   path: string;
   kind?: FileChangeKind;
@@ -22,7 +28,7 @@ export interface FileChange {
   before?: string;
   after?: string;
   binary?: boolean;
-  files?: { path: string; content: string; binary?: boolean }[];
+  files?: FileSnapshot[];
   folders?: string[];
 }
 
