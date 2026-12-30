@@ -1,5 +1,6 @@
 import {
-  PROVIDER_DEFAULTS,
+  PROVIDERS,
+  mapProfiles,
   type ProviderProfile,
   type ProviderType,
 } from "./provider";
@@ -22,18 +23,23 @@ const DEFAULT_SYSTEM_PROMPT =
 const DEFAULT_RULES =
   "Return only the resulting text unless the user asks for an explanation. Keep the user's language unless they ask for a translation.";
 
-function cloneProfile(profile: ProviderProfile): ProviderProfile {
-  return { ...profile, models: [...profile.models] };
+export function snapshotSettings(settings: AiAssistantSettings): AiAssistantSettings {
+  return {
+    ...settings,
+    providers: mapProfiles((provider) => {
+      const profile = settings.providers[provider];
+      return { ...profile, models: [...profile.models] };
+    }),
+  };
 }
 
 export function createDefaultSettings(): AiAssistantSettings {
   return {
     provider: "openai",
-    providers: {
-      openai: cloneProfile(PROVIDER_DEFAULTS.openai),
-      anthropic: cloneProfile(PROVIDER_DEFAULTS.anthropic),
-      gemini: cloneProfile(PROVIDER_DEFAULTS.gemini),
-    },
+    providers: mapProfiles((provider) => {
+      const { baseUrl, model } = PROVIDERS[provider];
+      return { baseUrl, model, models: [model] };
+    }),
     systemPrompt: DEFAULT_SYSTEM_PROMPT,
     rules: DEFAULT_RULES,
     supportsImages: true,

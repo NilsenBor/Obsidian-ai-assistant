@@ -2,24 +2,21 @@ import type { ChatRequest, ChatResponse } from "../types";
 import { requestAnthropic } from "./anthropic";
 import { requestGemini } from "./gemini";
 import { requestOpenAi } from "./openai";
-import { getProviderProfile } from "./shared";
+import { resolveProviderRequest } from "./endpoint";
 
 export async function requestChat(
   request: ChatRequest,
 ): Promise<ChatResponse> {
-  const { settings } = request;
-
-  if (!getProviderProfile(settings).model.trim()) {
-    throw new Error("Set a model in Settings → AI Assistant.");
-  }
+  const resolved = resolveProviderRequest(request);
+  const { settings } = resolved;
 
   switch (settings.provider) {
     case "openai":
-      return requestOpenAi(request);
+      return requestOpenAi(resolved);
     case "anthropic":
-      return requestAnthropic(request);
+      return requestAnthropic(resolved);
     case "gemini":
-      return requestGemini(request);
+      return requestGemini(resolved);
     default: {
       const unsupported: never = settings.provider;
       throw new Error(`Unsupported provider: ${unsupported}`);
