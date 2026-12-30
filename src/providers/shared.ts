@@ -154,12 +154,11 @@ function delay(ms: number, signal?: AbortSignal): Promise<void> {
       return;
     }
 
-    let timer: ReturnType<typeof setTimeout>;
     const onAbort = () => {
       clearTimeout(timer);
       reject(new RequestCancelledError());
     };
-    timer = setTimeout(() => {
+    const timer = setTimeout(() => {
       signal?.removeEventListener("abort", onAbort);
       resolve();
     }, ms);
@@ -206,9 +205,13 @@ async function readHttpError(response: Response): Promise<HttpError> {
   );
 }
 
+// Each provider interprets its own JSON event format.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type SseHandler = (data: any) => void;
+
 function processSseEvent(
   rawEvent: string,
-  onData: (data: any) => void,
+  onData: SseHandler,
 ): boolean {
   const dataLines: string[] = [];
 
@@ -239,7 +242,7 @@ function processSseEvent(
 
 async function readSse(
   response: Response,
-  onData: (data: any) => void,
+  onData: SseHandler,
 ): Promise<void> {
   if (!response.body) {
     throw new Error("The provider did not return a response stream.");
@@ -294,7 +297,7 @@ export async function postSse(
   body: unknown,
   settings: AiAssistantSettings,
   userSignal: AbortSignal | undefined,
-  onData: (data: any) => void,
+  onData: SseHandler,
 ): Promise<void> {
   const retries = Math.max(0, Math.floor(settings.requestRetries));
   const timeoutMs = Math.max(1, settings.requestTimeoutSeconds) * 1000;
