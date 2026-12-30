@@ -1,3 +1,4 @@
+import { isProtectedPath } from "../agent/paths";
 import { MarkdownView, Notice, setIcon, TFile, type App } from "obsidian";
 import type { ChatReference } from "../types";
 import {
@@ -62,7 +63,8 @@ export function findOpenReference(app: App, text: string): ChatReference | null 
   for (const leaf of app.workspace.getLeavesOfType("markdown")) {
     const view = leaf.view;
 
-    if (!(view instanceof MarkdownView) || !view.file) {
+    if (!(view instanceof MarkdownView) || !view.file ||
+        isProtectedPath(view.file.path, app.vault.configDir)) {
       continue;
     }
 

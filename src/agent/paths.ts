@@ -70,10 +70,18 @@ export function isBinaryPath(path: string): boolean {
   return BINARY_EXTENSIONS.has(fileName.slice(dot + 1).toLowerCase());
 }
 
-export function isProtectedPath(path: string): boolean {
-  const lower = path.toLowerCase();
-
-  return PROTECTED_PREFIXES.some(
-    (prefix) => lower === prefix || lower.startsWith(`${prefix}/`),
+export function isProtectedPath(
+  path: string,
+  configDir = ".obsidian",
+  includeAncestors = false,
+): boolean {
+  const normalized = normalizePath(path).toLowerCase();
+  const config = normalizePath(configDir).toLowerCase();
+  return [...PROTECTED_PREFIXES, config].some(
+    (prefix) => prefix && (
+      normalized === prefix ||
+      normalized.startsWith(`${prefix}/`) ||
+      (includeAncestors && prefix.startsWith(`${normalized}/`))
+    ),
   );
 }
