@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ChatHistoryStore } from "../src/history/chat-history-store";
 
 function createStorageApp() {
@@ -131,6 +131,72 @@ describe("ChatHistoryStore", () => {
     expect(saved.sessions[0].messages[0].text).toBe("Describe this");
     expect(saved.sessions[0].messages[0].images).toBeUndefined();
     expect(warnings).toHaveLength(1);
+  });
+
+  it("preserves live sessions if writing trimmed history fails", () => {
+    const { app } = createStorageApp();
+    const warn = vi.fn();
+    const store = new ChatHistoryStore(app, warn, () => 500);
+    const old = store.createSession();
+    store.appendMessage(old.id, { role: "user", text: "x".repeat(600) });
+    const current = store.createSession();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(app, "saveLocalStorage").mockImplementationOnce(() => {
+      throw new Error("Storage unavailable");
+    });
+
+    try {
+      store.flush();
+      expect(store.getSession(old.id)).toBe(old);
+      expect(store.getActiveSession()).toBe(current);
+      expect(warn).toHaveBeenCalledExactlyOnceWith("Could not save chat history.");
+
+      store.flush();
+      expect(store.getSession(old.id)).toBeUndefined();
+      expect(new ChatHistoryStore(app).getActiveId()).toBe(current.id);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("saves attachments again once history fits the configured limit", () => {
+    const { app } = createStorageApp();
+    let limit = 500;
+    const store = new ChatHistoryStore(app, undefined, () => limit);
+    const session = store.createSession();
+    const images = ["data:image/png;base64," + "A".repeat(600)];
+    store.appendMessage(session.id, { role: "user", text: "Image", images });
+
+    store.flush();
+    expect(new ChatHistoryStore(app).getActiveSession()?.messages[0].images)
+      .toBeUndefined();
+    expect(session.messages[0].images).toEqual(images);
+
+    limit = 2000;
+    store.flush();
+    expect(new ChatHistoryStore(app).getActiveSession()?.messages[0].images)
+      .toEqual(images);
+  });
+
+  it("keeps the active chat and fits UTF-8 history at the exact byte limit", () => {
+    const { app, storage } = createStorageApp();
+    let limit = 10000;
+    const store = new ChatHistoryStore(app, undefined, () => limit);
+    const active = store.createSession();
+    store.appendMessage(active.id, { role: "user", text: "Meeting notes!" });
+    const recent = store.createSession();
+    store.appendMessage(recent.id, { role: "user", text: "📚" });
+    store.setActive(active.id);
+    store.flush();
+    const expected = storage["ai-assistant-chat-history"];
+    limit = new TextEncoder().encode(JSON.stringify(expected)).byteLength;
+
+    const stale = store.createSession();
+    store.appendMessage(stale.id, { role: "user", text: "Previous chat notes" });
+    stale.updatedAt = 1;
+    store.setActive(active.id);
+    store.flush();
+    expect(storage["ai-assistant-chat-history"]).toEqual(expected);
   });
 
   it("trims oldest chats when history exceeds the size limit", () => {
