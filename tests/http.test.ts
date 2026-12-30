@@ -4,7 +4,7 @@ import {
   RequestCancelledError,
   RequestTimeoutError,
   postSse,
-} from "../src/providers/shared";
+} from "../src/providers/http";
 import { createDefaultSettings } from "../src/types";
 import { sseResponse, textResponse } from "./helpers";
 
@@ -45,6 +45,18 @@ afterEach(() => {
 });
 
 describe("postSse", () => {
+  it("skips empty events and reports malformed JSON separately", async () => {
+    vi.stubGlobal("fetch", async () =>
+      sseResponse(["data:\n\ndata: {\"ok\":true}\n\ndata: invalid\n\n"]),
+    );
+    const onData = vi.fn();
+
+    await expect(
+      postSse("https://example.test", {}, {}, createDefaultSettings(), undefined, onData),
+    ).rejects.toThrow("invalid streaming response");
+    expect(onData).toHaveBeenCalledExactlyOnceWith({ ok: true });
+  });
+
   it("parses events split across chunks", async () => {
     const firstEvent = 'data: {"n":1}\n\n';
     const secondEvent = 'data: {"n":2}\n\n';

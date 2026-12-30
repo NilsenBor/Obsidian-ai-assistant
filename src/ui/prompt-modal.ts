@@ -14,7 +14,7 @@ import {
   renderImagePreviews,
 } from "../utils/images";
 import { requestText } from "../providers";
-import { RequestCancelledError } from "../providers/shared";
+import { RequestCancelledError } from "../providers/http";
 
 export class PromptModal extends Modal {
   private plugin: AiAssistantPlugin;
